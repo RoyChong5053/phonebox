@@ -13,10 +13,12 @@ cleanup() {
 }
 trap cleanup TERM INT HUP
 while :; do
-  python3 compute_push.py "$@" >> logs/compute.log 2>&1 &
+  # compute_push.py owns logs/compute.log (its own rotating file); here we only keep the supervisor's own status
+  # and any uncaught traceback, so two processes never write the same file
+  python3 compute_push.py "$@" 2>> logs/supervisor.log &
   child=$!
   wait "$child"
   rc=$?
-  echo "$(date '+%F %T') collector exited ($rc), restarting in 10s" >> logs/compute.log
+  echo "$(date '+%F %T') collector exited ($rc), restarting in 10s" >> logs/supervisor.log
   sleep 10
 done

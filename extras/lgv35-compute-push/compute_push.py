@@ -35,17 +35,42 @@ import ssl
 import subprocess
 import sys
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+LOGDIR = os.path.join(HERE, "logs")
+LOGFILE = os.path.join(LOGDIR, "compute.log")
+MAXLOG = 1_000_000  # rotate the log past ~1 MB, keeping two backups, so it never grows without bound
 STOP = False
 
 
+def rotate_log():
+    try:
+        if os.path.exists(LOGFILE) and os.path.getsize(LOGFILE) > MAXLOG:
+            if os.path.exists(LOGFILE + ".1"):
+                os.replace(LOGFILE + ".1", LOGFILE + ".2")
+            os.replace(LOGFILE, LOGFILE + ".1")
+    except OSError:
+        pass
+
+
 def log(msg):
-    print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}", flush=True)
+    # write to our own rotating file (not stdout) so the supervisor never has to touch the same log and there is no
+    # race between two writers; the supervisor keeps its own logs/supervisor.log for restarts and tracebacks only
+    try:
+        os.makedirs(LOGDIR, exist_ok=True)
+    except OSError:
+        pass
+    rotate_log()
+    try:
+        with open(LOGFILE, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
+    except OSError:
+        pass
 
 
 def run(cmd, timeout=6, stdin=None):
@@ -425,33 +450,51 @@ def main():
     state = {"good": 0, "fail": 0}
 
     def stop(*_):
-        global STOP
-        STOP = True
+        # raise so the in-flight time.sleep() is interrupted now instead of being retried for the whole backoff
+        # (PEP 475); the collector must stop promptly when run.sh is told to shut down
+        raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 
-    while not STOP:
+    backoff = 0.0
+    nodes_out = []
+    while True:
         t0 = time.time()
-        nodes_out = collect(nodes)
-        payload = {"v": 1, "ts": int(time.time()), "nodes": nodes_out}
-        online = sum(1 for n in nodes_out if n.get("online"))
-        if args.dry_run:
-            print(json.dumps(payload, indent=2, ensure_ascii=False))
-        else:
-            ok, detail = push(payload, cfg, state)
-            if ok:
-                state["fail"] = 0
-                log(f"{online}/{len(nodes_out)} online -> {detail}")
+        try:
+            nodes_out = collect(nodes)
+            payload = {"v": 1, "ts": int(time.time()), "nodes": nodes_out}
+            online = sum(1 for n in nodes_out if n.get("online"))
+            if args.dry_run:
+                print(json.dumps(payload, indent=2, ensure_ascii=False))
             else:
-                state["fail"] += 1
-                # one line a minute is enough while the phone is on a charger or the PC is off
-                if state["fail"] == 1 or state["fail"] % 12 == 0:
-                    log(f"{online}/{len(nodes_out)} online, push failed: {detail}")
+                ok, detail = push(payload, cfg, state)
+                if ok:
+                    state["fail"] = 0
+                    if backoff:
+                        log(f"recovered -> {detail}")
+                    backoff = 0.0
+                    log(f"{online}/{len(nodes_out)} online -> {detail}")
+                else:
+                    state["fail"] += 1
+                    # back off (capped) while the PC or the endpoint is away, so we do not hammer failing
+                    # USB/Wi-Fi connect attempts every few seconds
+                    backoff = min(60.0, backoff + interval if backoff else interval)
+                    # one line a minute is enough while the phone is on a charger or the PC is off
+                    if state["fail"] == 1 or state["fail"] % 12 == 0:
+                        log(f"{online}/{len(nodes_out)} online, push failed: {detail}")
+        except Exception as ex:
+            # one bad round (a bad node, a network hiccup) must never kill the collector
+            log(f"round error: {ex!r}")
         if args.once:
-            return 0 if any(n.get("online") for n in nodes_out) else 1
-        time.sleep(max(0.2, interval - (time.time() - t0)))
+            return 0 if nodes_out and any(n.get("online") for n in nodes_out) else 1
+        time.sleep(backoff if backoff else max(0.2, interval - (time.time() - t0)))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception:
+        # a fatal error (bad config, etc.) should be visible in the log, not silently vanish
+        log(f"fatal: {traceback.format_exc()}")
+        sys.exit(1)

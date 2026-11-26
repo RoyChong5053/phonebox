@@ -1,0 +1,46 @@
+#!/system/bin/sh
+# ============================================================================
+# PhoneBox compute collector keeper  —  Magisk service.d hook
+# ----------------------------------------------------------------------------
+# Runs as ROOT at boot (Magisk runs every file in a module's service.d/ folder).
+# It keeps the Termux compute collector alive across reboots and after Android
+# kills Termux. It detaches a small keeper loop — which re-runs start.sh every
+# 30s; start.sh is idempotent, so it only starts the collector if it is not
+# already alive — and then EXITS so boot is not blocked.
+#
+# INSTALL:
+#   1. make a tiny Magisk module (Magisk › Modules › gear › add module) if you
+#      do not have one, or reuse an existing one's folder.
+#   2. copy this file into that module's service.d/ folder and make it 0755:
+#        adb push service.d/phonebox-compute \
+#          /data/adb/modules/<module-name>/service.d/phonebox-compute
+#        adb shell chmod 0755 /data/adb/modules/<module-name>/service.d/phonebox-compute
+#   3. reboot.
+#
+# COLLECT_DIR must point at the folder that holds run.sh / start.sh / nodes.json
+# (the copied extras/lgv35-compute-push folder, i.e. ~/phonebox by default).
+# ============================================================================
+COLLECT_DIR="/data/data/com.termux/files/home/phonebox"
+KEEPER="$COLLECT_DIR/.keeper.sh"
+
+if [ ! -x "$COLLECT_DIR/start.sh" ]; then
+  echo "phonebox-compute: $COLLECT_DIR/start.sh not found — is the collector installed here? skipping" >&2
+  exit 0
+fi
+
+if [ ! -f "$KEEPER" ]; then
+  cat > "$KEEPER" <<'KEEPER_EOF'
+#!/system/bin/sh
+cd "/data/data/com.termux/files/home/phonebox" || exit 1
+termux-wake-lock 2>/dev/null || true
+while true; do
+  # start.sh is idempotent: it only starts the collector if it is not already running
+  ./start.sh >/dev/null 2>&1
+  sleep 30
+done
+KEEPER_EOF
+  chmod 755 "$KEEPER"
+fi
+
+setsid "$KEEPER" </dev/null >/dev/null 2>&1 &
+exit 0

@@ -11,6 +11,7 @@ import { W } from '../registry.js';
 //       "gpu": 58, "gpu_temp": 77, "gpu_mem_used": 1200, "gpu_mem_total": 8188 }] }
 //
 // RAM is in MB. A field that the machine cannot report (CPU on an Android/Termux node) is null, not zero.
+// `nodes` in the options is either the comma list typed in the old editor or (from the dropdown) an array.
 
 const pctOf = (v) => (v == null || !Number.isFinite(+v) ? null : Math.max(0, Math.min(100, +v)));
 const level = (p) => (p == null ? '' : p >= 90 ? ' hot' : p >= 70 ? ' warm' : '');
@@ -31,26 +32,28 @@ function battery(n) {
   return { text: (chg ? '⚡' : '') + Math.round(pct) + '%', pct };
 }
 
-function meter(cls, p, text) {
-  const bar = h('i', 'cu-bar', h('em'));
-  bar.querySelector('em').style.width = p != null ? p + '%' : '0';
-  const cell = h('span', 'cu-cell ' + cls, h('b', null, text), bar);
-  if (p != null) cell.className += level(p);
-  return cell;
+// A horizontal load bar with a label on the left and the value on the right (CPU/RAM/BAT).
+function bar(label, cls, p, text, valClass) {
+  const barEl = h('i', 'cu-bar', h('em'));
+  barEl.querySelector('em').style.width = p != null ? p + '%' : '0';
+  const val = h('span', 'cu-val' + (valClass || '') + level(p), text || '');
+  return h('div', 'cu-bar-row ' + cls, h('span', 'cu-lbl', label), barEl, val);
 }
 
 W.compute = {
   needs: ['push', 'tick'],
   create(box, { o }) {
     const key = o.key || 'compute';
-    const only = String(o.nodes || '').split(',').map((s) => s.trim()).filter(Boolean);
+    // single device = a load dashboard (top-right icon, horizontal bars); several = a list of bars each
+    const list = Array.isArray(o.nodes) ? o.nodes : String(o.nodes || '').split(',');
+    const only = list.map((s) => String(s).trim()).filter(Boolean);
     const compact = o.compact === true;
     const title = h('div', 'w-title', o.title ? o.title : en('Compute units'));
     const meta = h('span', 'w-sub');
     const rows = h('div', 'cu-rows');
-    // the device glyph of the instance: it follows the machine the first row shows (computer 💻, phone 📱)
+    // the device glyph of the instance, pinned to the top-right: computer 💻 or phone 📱
     const devIco = h('span', 'cu-ico', '💻');
-    const head = h('div', 'cu-head', devIco, title, meta);
+    const head = h('div', 'cu-head', title, devIco, meta);
     box.append(head, rows);
     if (compact) box.classList.add('compact');
     let lastAt = null, lastNodes = '';
@@ -68,12 +71,32 @@ W.compute = {
         h('span', 'cu-name', h('b', null, n.name || n.id || '?'),
           n.cores ? h('small', null, ' ' + n.cores + 'c') : null),
         h('span', 'cu-ping', n.online ? (n.ping == null ? '' : Math.round(n.ping) + 'ms') : 'offline'),
-        meter('cu-cpu', cpu, cpuText),
-        compact ? null : meter('cu-ram', ramPct, ramText || '—'),
-        compact ? null : h('span', 'cu-temp' + (n.temp >= 85 ? ' hot' : ''), temp || ''),
-        h('span', 'cu-bat' + (bat.pct != null && bat.pct <= 15 ? ' low' : ''), bat.text || ''));
+        h('span', 'cu-meters', bar('CPU', 'cu-cpu', cpu, cpuText),
+          compact ? null : bar('RAM', 'cu-ram', ramPct, ramText || '—')),
+        compact ? null : h('span', 'cu-foot',
+          h('span', 'cu-temp' + (n.temp >= 85 ? ' hot' : ''), (temp ? '🌡 ' + temp : '')),
+          h('span', 'cu-bat' + (bat.pct != null && bat.pct <= 15 ? ' low' : ''), (bat.text ? '⚡ ' + bat.text : ''))));
       if (n.gpu != null) el.title = `GPU ${Math.round(n.gpu)}%${n.gpu_temp != null ? ' · ' + Math.round(n.gpu_temp) + '°C' : ''}${n.gpu_mem_total ? ' · ' + r1(n.gpu_mem_used / 1024) + '/' + Math.round(n.gpu_mem_total / 1024) + ' GB VRAM' : ''}`;
       return el;
+    };
+
+    // One device: a clean load dashboard (CPU / RAM / battery bars + temperature), icon top-right.
+    const solo = (n) => {
+      const cpu = pctOf(n.cpu);
+      const ramPct = n.ram_used != null && n.ram_total ? (n.ram_used / n.ram_total) * 100 : null;
+      const ramText = n.ram_total ? `${r1(n.ram_used / 1024)}/${Math.round(n.ram_total / 1024)}GB` : null;
+      const cpuText = cpu == null ? '—' : Math.round(cpu) + '%';
+      const bat = battery(n);
+      const temp = n.temp == null ? null : Math.round(n.temp);
+      const offline = !n.online;
+      const bars = h('div', 'cu-solo-bars',
+        bar('CPU', 'cu-cpu', cpu, cpuText),
+        !compact ? bar('RAM', 'cu-ram', ramPct, ramText || '—') : null,
+        bar('BAT', 'cu-bat', bat.pct, bat.text || '—', bat.pct != null && bat.pct <= 15 ? ' low' : ''));
+      const foot = h('div', 'cu-solo-foot' + (offline ? ' off' : ''),
+        h('span', 'cu-temp' + (n.temp >= 85 ? ' hot' : ''), temp != null ? '🌡 ' + temp + '°' : ''),
+        h('span', 'cu-solo-meta', n.online ? (n.ping == null ? '' : Math.round(n.ping) + 'ms') : 'offline'));
+      return h('div', 'cu-solo' + (offline ? ' off' : ''), bars, foot);
     };
 
     const render = () => {
@@ -95,7 +118,7 @@ W.compute = {
       if (at === lastAt && sig === lastNodes) return;
       lastAt = at; lastNodes = sig;
       if (devIco && nodes[0]) devIco.textContent = devIcon(nodes[0]);
-      rows.replaceChildren(...nodes.map(row));
+      rows.replaceChildren(nodes.length === 1 ? solo(nodes[0]) : nodes.map(row));
     };
 
     return { update: render };

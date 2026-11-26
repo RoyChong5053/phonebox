@@ -64,18 +64,32 @@ the token authenticates the request.
 ```sh
 python3 compute_push.py --once --dry-run   # print the payload
 python3 compute_push.py --once             # collect and push once
-./start.sh                                 # background + wake lock, log in logs/compute.log
+./start.sh                                 # background + wake lock
 ./stop.sh
-tail -f logs/compute.log
+tail -f logs/compute.log     # collector's own rotating log (~1MB keeps two backups)
+# logs/supervisor.log — supervisor restarts + any uncaught traceback
 ```
 
 `run.sh` is the supervisor (`start.sh` starts it with `nohup`): it keeps a Termux wake lock so Android does not
-freeze the collector, restarts it after a crash, and releases the lock on exit. Add Termux to the battery
-optimisation whitelist as well (`adb shell dumpsys deviceidle whitelist +com.termux`).
+freeze the collector, restarts it after a crash, and releases the lock on exit. A single failed node or a bad
+round is logged and skipped — it never kills the collector; it only backs off (up to 60s apart) while pushes
+keep failing. Add Termux to the battery optimisation whitelist as well (`adb shell dumpsys deviceidle whitelist
++com.termux`).
 
 ### Autostart
 
-- With **Termux:Boot** installed, put a launcher in `~/.termux/boot/`:
+- If the phone is **rooted**, `service.d/phonebox-compute` (a Magisk `service.d/` hook) is the most robust:
+  it runs as root at boot and re-runs the idempotent `./start.sh` every 30s, so the collector comes back
+  even if Android kills Termux entirely. Install (make or reuse a Magisk module, drop the file into
+  `service.d/`, make it executable, then reboot) — the collector dir defaults to `~/phonebox`, change
+  `COLLECT_DIR` at the top of the file otherwise:
+
+  ```sh
+  adb push service.d/phonebox-compute /data/adb/modules/<module>/service.d/phonebox-compute
+  adb shell chmod 0755 /data/adb/modules/<module>/service.d/phonebox-compute
+  ```
+
+- With **Termux:Boot** installed (if not rooted), put a launcher in `~/.termux/boot/`:
 
   ```sh
   #!/data/data/com.termux/files/usr/bin/sh
@@ -116,4 +130,6 @@ Memory is in MB. A value the node cannot report is `null`, never `0`.
 - Thermal sensors differ per device; a node without readable `thermal_zone`/`hwmon` reports `temp: null`.
 - `nvidia-smi` is used when present; AMD/Intel GPUs are not polled.
 - When neither endpoint is reachable (PC off, or phone on a charger without Wi-Fi mode), the collector keeps
-  running and retries every interval; the agent's TTL removes the stale value.
+  running and retries with backoff (up to 60s apart); the agent's TTL removes the stale value.
+- The widget's "Only these nodes" field is now a **dropdown** (Settings › Pages › Compute units › Only these
+  nodes), listing machines that have pushed recently; leave it empty to show all nodes.

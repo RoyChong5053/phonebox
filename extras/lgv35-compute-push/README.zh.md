@@ -19,9 +19,11 @@ PhoneBox agent（电脑） --/api/push--> <compute> widget
 |---|---|
 | `compute_push.py` | 采集 + 上报（纯标准库，无需 pip） |
 | `nodes.json` | 节点列表和上报设置（含内网 IP，不要提交到公开仓库） |
-| `run.sh` | 常驻守护：wake-lock、崩溃后重启 |
+| `run.sh` | 常驻守护：wake-lock、崩溃后只重启 `compute_push.py` |
+| `service.d/phonebox-compute` | root 层守护（Magisk）：开机 + 采集进程被杀后自动拉起 |
 | `start.sh` / `stop.sh` | 后台启动 / 停止 |
-| `logs/compute.log` | 运行日志 |
+| `logs/compute.log` | 采集器自己的运行日志（自动轮转，约 1MB 保留两份备份） |
+| `logs/supervisor.log` | 守护重启记录 + 未捕获异常堆栈 |
 
 ## 依赖
 
@@ -48,19 +50,38 @@ curl -s http://127.0.0.1:8765/api/push/compute | head -c 500
 ## 启动 / 停止
 
 ```sh
-./start.sh          # 后台运行（内部 nohup + run.sh），日志 logs/compute.log
+./start.sh          # 后台运行（内部 nohup + run.sh）
 ./stop.sh
-tail -f logs/compute.log
+tail -f logs/compute.log      # 采集日志（自动轮转，不会无限增长）
+# logs/supervisor.log —— 守护重启记录和异常堆栈（由 run.sh 写）
 ```
 
 `run.sh` 会持有 `termux-wake-lock`，避免息屏后 Termux 被冻结；退出时释放。
+`compute_push.py` 把运行日志写进自己的 `logs/compute.log`（自动轮转），`run.sh` 只把重启记录和
+未捕获的堆栈写进 `logs/supervisor.log`，两个文件互不干扰。
 另外建议把 Termux 加入电池优化白名单：
 
 ```sh
 adb shell dumpsys deviceidle whitelist +com.termux
 ```
 
-### 开机自启（任选）
+### 常驻 / 开机自启（推荐：root 层 Magisk 守护）
+
+手机已 root 的话，`service.d/phonebox-compute`（Magisk 模块的 `service.d/` 钩子）最稳：它以 root 在开机时拉起
+一个守护，每 30 秒重新执行一次幂等的 `./start.sh`——即使 Android 把 Termux 整个进程杀掉，也会自动回来。
+
+安装（新建或复用 Magisk 模块，把文件拷进 `service.d/` 并设可执行，然后重启）：
+
+```sh
+adb push service.d/phonebox-compute /data/adb/modules/<模块名>/service.d/phonebox-compute
+adb shell chmod 0755 /data/adb/modules/<模块名>/service.d/phonebox-compute
+```
+
+采集目录默认 `~/phonebox`，改名请改 `service.d/phonebox-compute` 顶部的 `COLLECT_DIR`。不 root 时改用下面。
+
+
+
+#### Termux 方案（不 root 的备选）
 
 1. **Termux:Boot**：新建 `~/.termux/boot/00-phonebox`：
 
@@ -109,5 +130,9 @@ chmod 600 ~/.config/phonebox-compute/token
   `cpu` 为 `null`，widget 显示 `—`。PC 节点不受影响。
 - GT20 的温度传感器不可读，`temp` 为 `null`。
 - GPU 只支持 `nvidia-smi`（LOQ 的 RTX 4060），AMD/Intel 不采集。
-- 电脑关机或手机插充电器但没开 Wi-Fi 模式时，上报会失败并每 5s 重试；agent 的 TTL 会把旧值清掉，
-  面板显示“无数据”，不会显示过期数字。
+- 电脑关机或手机插充电器但没开 Wi-Fi 模式时，上报会失败并**退避重试**（间隔逐渐加大，最高 60s），
+  减少空转耗电；agent 的 TTL 会把旧值清掉，面板显示“无数据”，不会显示过期数字。
+- **单个节点失败、或某轮出错都不会让采集器停**：每个节点独立探测，单轮异常会被记录并跳过，采集进程
+  持续运行。真正让它停的是 Termux 进程被系统杀掉——用上面的 root 层守护即可自动恢复。
+- widget 的“仅显示这些设备”现在是**下拉勾选**（Settings › Pages › Compute units › Only these nodes），
+  选项来自最近有过上报的机器；一个都不选则显示全部。
