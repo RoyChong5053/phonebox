@@ -1,4 +1,4 @@
-import { D, ago, bridge, en, h, r1, t } from '../main.js';
+import { D, ago, bridge, chart, en, h, HIST, r1, t } from '../main.js';
 import { W } from '../registry.js';
 
 // ---------------------------------------------------------------- compute units
@@ -37,11 +37,16 @@ function battery(n) {
 }
 
 // A horizontal load bar with a label on the left and the value on the right (CPU/RAM/BAT).
-function bar(label, cls, p, text, valClass) {
+// opts.noBar = show only the value (CPU "number" mode); an empty label drops the label slot so no width is reserved.
+function bar(label, cls, p, text, valClass, opts) {
   const barEl = h('i', 'cu-bar', h('em'));
   barEl.querySelector('em').style.width = p != null ? p + '%' : '0';
   const val = h('span', 'cu-val' + (valClass || '') + level(p), text || '');
-  return h('div', 'cu-bar-row ' + cls, h('span', 'cu-lbl', label), barEl, val);
+  const kids = [];
+  if (label) kids.push(h('span', 'cu-lbl', label));
+  if (!(opts && opts.noBar)) kids.push(barEl);
+  kids.push(val);
+  return h('div', 'cu-bar-row ' + cls, ...kids);
 }
 
 W.compute = {
@@ -49,10 +54,56 @@ W.compute = {
   create(box, { o }) {
     const key = o.key || 'compute';
     // single device = a load dashboard (top-right icon, horizontal bars); several = a list of bars each
+    // graph mode (o.mode === "graph") = one device as a CPU-graph card (see the branch below).
     const list = Array.isArray(o.nodes) ? o.nodes : String(o.nodes || '').split(',');
     const only = list.map((s) => String(s).trim()).filter(Boolean);
     const compact = o.compact === true;
+    // graph mode: the first node as a single-device CPU-graph card (mimics the stat/chart widget) — title top-left,
+    // device name top-right, CPU % + temp/RAM/battery chips, and a live CPU curve below. "Pair with a page" is just
+    // placement: this instance shows whatever the "Only these nodes" list resolves to, wherever you put it.
+    const graph = o.mode === 'graph' || o.graph === true || String(o.graph) === 'true';
     const title = h('div', 'w-title', o.title ? o.title : en('Compute units'));
+    if (graph) {
+      const cpuHist = [];
+      const sName = h('span', 's-name');
+      const val = h('b', null, '—');
+      const unit = h('small', null, '%');
+      const chips = h('span', 'chips');
+      box.classList.add('cu-graph');
+      box.style.setProperty('--c', '#38bdf8');
+      const canvas = h('canvas', 'cu-graph-canvas');
+      box.append(h('div', 's-head', h('span', 's-label', title), sName), h('div', 's-main', val, unit, chips), canvas);
+      const render = () => {
+        const item = D.push[key];
+        const data = item && item.data && typeof item.data === 'object' && !Array.isArray(item.data) ? item.data : null;
+        let nodes = data && Array.isArray(data.nodes) ? data.nodes : [];
+        if (only.length) nodes = nodes.filter((n) => only.includes(n.id) || only.includes(n.name));
+        if (!nodes.length) {
+          box.classList.remove('cu-off');
+          val.textContent = '—';
+          chips.replaceChildren();
+          chart(canvas, []);
+          return;
+        }
+        const n = nodes[0];
+        const cpu = pctOf(n.cpu);
+        const temp = n.temp == null ? null : Math.round(n.temp);
+        const ramText = n.ram_used != null && n.ram_total ? `${r1(n.ram_used / 1024)}/${Math.round(n.ram_total / 1024)}GB` : null;
+        const bat = battery(n);
+        const kids = [];
+        if (temp != null) kids.push(h('span', 'chip', '🌡 ' + temp + '°'));
+        if (ramText) kids.push(h('span', 'chip', ramText));
+        if (bat.text) kids.push(h('span', 'chip', bat.ac ? '🔌 ' + bat.text : bat.text));
+        // advance the curve every tick (online only, so an offline node holds its last reading instead of flatlining)
+        if (n.online) { cpuHist.push(cpu != null ? cpu : 0); if (cpuHist.length > HIST) cpuHist.shift(); }
+        val.textContent = n.online && cpu != null ? Math.round(cpu) : '—';
+        box.classList.toggle('cu-off', !n.online);
+        sName.textContent = n.name || n.id || '?';
+        chips.replaceChildren(...kids);
+        chart(canvas, [{ data: cpuHist, color: '#38bdf8', max: 100 }]);
+      };
+      return { update: render };
+    }
     const meta = h('span', 'w-sub');
     const rows = h('div', 'cu-rows');
     // the device glyph of the instance, pinned to the top-right: computer 💻 or phone 📱
@@ -69,17 +120,18 @@ W.compute = {
       const cpuText = cpu == null ? '—' : Math.round(cpu) + '%';
       const temp = n.temp == null ? null : Math.round(n.temp) + '°';
       const bat = battery(n);
+      const cpuMeter = o.cpu === 'number' ? bar('', 'cu-cpu', cpu, cpuText, { noBar: true }) : bar('', 'cu-cpu', cpu, cpuText);
       const el = h('div', 'cu-row' + (n.online ? '' : ' off'),
         h('span', 'cu-dot'),
         h('span', 'cu-ico', devIcon(n)),
         h('span', 'cu-name', h('b', null, n.name || n.id || '?'),
           temp ? h('small', 'cu-temp-tag', ' · 🌡 ' + temp) : null),
         h('span', 'cu-ping', n.online ? (n.ping == null ? '' : Math.round(n.ping) + 'ms') : 'offline'),
-        h('span', 'cu-meters', bar('CPU', 'cu-cpu', cpu, cpuText),
+        h('span', 'cu-meters', cpuMeter,
           compact ? null : bar('RAM', 'cu-ram', ramPct, ramText || '—')),
         compact ? null : h('span', 'cu-foot',
           h('span', 'cu-bat' + (bat.pct != null && bat.pct <= 15 ? ' low' : ''),
-            (bat.text ? (bat.ac ? '🔌 ' + bat.text : '⚡ ' + bat.text) : ''))));
+            (bat.text ? (bat.ac ? '🔌 ' + bat.text : bat.text) : ''))));
       if (n.gpu != null) el.title = `GPU ${Math.round(n.gpu)}%${n.gpu_temp != null ? ' · ' + Math.round(n.gpu_temp) + '°C' : ''}${n.gpu_mem_total ? ' · ' + r1(n.gpu_mem_used / 1024) + '/' + Math.round(n.gpu_mem_total / 1024) + ' GB VRAM' : ''}`;
       return el;
     };
@@ -96,8 +148,9 @@ W.compute = {
       const batBar = bat.ac
         ? h('span', 'cu-solo-bat', '🔌 ' + bat.text)
         : bar('BAT', 'cu-bat', bat.pct, bat.text || '—', bat.pct != null && bat.pct <= 15 ? ' low' : '');
+      const cpuMeter = o.cpu === 'number' ? bar('', 'cu-cpu', cpu, cpuText, { noBar: true }) : bar('', 'cu-cpu', cpu, cpuText);
       const bars = h('div', 'cu-solo-bars',
-        bar('CPU', 'cu-cpu', cpu, cpuText),
+        cpuMeter,
         !compact ? bar('RAM', 'cu-ram', ramPct, ramText || '—') : null,
         batBar);
       const foot = h('div', 'cu-solo-foot' + (offline ? ' off' : ''),

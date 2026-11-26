@@ -751,6 +751,11 @@ html.beat-3 .sess.busy .st, html.beat-4 .sess.shell .st, html.beat-2 .sess.waiti
 .cu-solo-foot { display: flex; gap: 14px; align-items: center; color: var(--muted); font-size: .9em; }
 .cu-solo-meta { margin-left: auto; }
 .cu-solo.off { opacity: .5; }
+/* graph mode: single-device CPU-graph card (mimics the stat/chart widget) — reuse .s-head/.s-main/.chips/.chip,
+   canvas flexes to fill the card, and the whole box stacks as a column here */
+.w-compute.cu-graph { padding: 9px 12px 0; gap: 2px; }
+.w-compute.cu-graph .cu-graph-canvas { flex: 1; width: calc(100% + 24px); margin: 4px -12px 0; min-height: 0; }
+.w-compute.cu-graph .cu-off .s-main b, .w-compute.cu-graph .cu-off .s-name { opacity: .45; }
 .w-compute.compact .cu-ram, .w-compute.compact .cu-temp { display: none; }
 @container (max-width: 430px) { .cu-ping { display: none; } .cu-ram { flex-basis: 64px; } }
 @container (max-width: 340px) { .cu-ram, .cu-temp { display: none; } }

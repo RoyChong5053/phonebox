@@ -1848,28 +1848,25 @@ function optionField(w, o, onValChange) {
       } }), rich(`${s.icon} ${s.label || s.id}`)))));
     }
     case 'compute-nodes': {
-      // A dropdown of machines that have pushed data recently (live, from /api/push/compute): you pick a device
-      // instead of typing its id. Empty = show every node. An id that stops reporting is kept so the choice is not lost.
-      const sel = h('select', { multiple: true, size: 6, style: { minWidth: '220px', minHeight: '8.5em' } });
+      // Machines that have pushed data recently (live, from /api/push/compute): tick the ones to show instead of
+      // typing ids. Empty = every node. An id that stopped reporting is kept so the choice is not lost.
       const picked = () => { const x = optVal(w, o); return Array.isArray(x) ? x.map(String) : String(x || '').split(',').map((s) => s.trim()).filter(Boolean); };
-      sel.onchange = () => set(o.key, [...sel.selectedOptions].map((o) => o.value));
-      const load = () => {
+      const box = h('div', { class: 'opts compute-nodes-list', style: { maxHeight: '14em', overflowY: 'auto' } });
+      const refresh = () => {
+        box.replaceChildren(h('div', { class: 'hint' }, t('w.loading')));
         fetch('/api/push/compute').then((r) => r.ok ? r.json() : null).then((d) => {
           const nodes = (d && Array.isArray(d.nodes) ? d.nodes : []).map((n) => ({ id: n.id, name: n.name, online: !!n.online }));
           const saved = picked();
-          const seen = new Set();
-          nodes.forEach((n) => {
-            seen.add(n.id);
-            const opt = h('option', { value: n.id, selected: saved.includes(n.id) });
-            opt.textContent = `${n.online ? '' : '· '}${n.name || n.id}`;
-            sel.appendChild(opt);
-          });
-          saved.forEach((id) => { if (!seen.has(id)) sel.appendChild(h('option', { value: id, selected: true }, id)); });
-          if (!nodes.length && !saved.length) sel.appendChild(h('option', { value: '' }, '— no data yet —'));
-        }).catch(() => { sel.appendChild(h('option', { value: '' }, '— unreachable —')); });
+          const items = [...nodes];
+          saved.forEach((id) => { if (!items.some((x) => x.id === id)) items.push({ id, name: id, online: false }); });
+          if (!items.length) { box.replaceChildren(h('div', { class: 'hint' }, '— no data yet —')); return; }
+          box.replaceChildren(...items.map((n) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: saved.includes(n.id), onchange: (e) => {
+            set(o.key, e.target.checked ? [...saved, n.id] : saved.filter((id) => id !== n.id));
+          } }), `${n.online ? '' : '· '}${n.name || n.id}`)));
+        }).catch(() => { box.replaceChildren(h('div', { class: 'hint' }, '— unreachable —')); });
       };
-      load();
-      return field(sel, h('span', { class: 'hint' }, t('s.js.computeNodesHint')));
+      refresh();
+      return field(box, h('button', { class: 'btn sm', style: { alignSelf: 'center' }, onclick: refresh }, t('s.js.refresh')));
     }
     default:
       return field(h('input', { type: 'text', value: v ?? '', oninput: (e) => set(o.key, e.target.value) }),
