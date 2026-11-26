@@ -1855,7 +1855,8 @@ function optionField(w, o, onValChange) {
       const refresh = () => {
         box.replaceChildren(h('div', { class: 'hint' }, t('w.loading')));
         fetch('/api/push/compute').then((r) => r.ok ? r.json() : null).then((d) => {
-          const nodes = (d && Array.isArray(d.nodes) ? d.nodes : []).map((n) => ({ id: n.id, name: n.name, online: !!n.online }));
+          const src = (d && Array.isArray(d.nodes)) ? d.nodes : (d && d.data && Array.isArray(d.data.nodes) ? d.data.nodes : []);
+          const nodes = src.map((n) => ({ id: n.id, name: n.name, online: !!n.online }));
           const saved = picked();
           const items = [...nodes];
           saved.forEach((id) => { if (!items.some((x) => x.id === id)) items.push({ id, name: id, online: false }); });
