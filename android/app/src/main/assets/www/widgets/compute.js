@@ -27,6 +27,10 @@ function battery(n) {
       if (b && b.level >= 0) { pct = b.level; chg = !!b.plugged; }
     } catch (_) {}
   }
+  // On AC power with no usable battery (a device always plugged in, dead battery): a
+  // plug icon, not a percentage. A laptop plugged in still reports a real battery, so
+  // it keeps its % (with the charging bolt).
+  if (n.ac && !pct) return { text: 'AC', pct: null, ac: true };
   if (typeof pct === 'string' && pct) return { text: pct, pct: null };
   if (pct == null) return { text: null, pct: null };
   return { text: (chg ? '⚡' : '') + Math.round(pct) + '%', pct };
@@ -69,13 +73,13 @@ W.compute = {
         h('span', 'cu-dot'),
         h('span', 'cu-ico', devIcon(n)),
         h('span', 'cu-name', h('b', null, n.name || n.id || '?'),
-          n.cores ? h('small', null, ' ' + n.cores + 'c') : null),
+          temp ? h('small', 'cu-temp-tag', ' · 🌡 ' + temp) : null),
         h('span', 'cu-ping', n.online ? (n.ping == null ? '' : Math.round(n.ping) + 'ms') : 'offline'),
         h('span', 'cu-meters', bar('CPU', 'cu-cpu', cpu, cpuText),
           compact ? null : bar('RAM', 'cu-ram', ramPct, ramText || '—')),
         compact ? null : h('span', 'cu-foot',
-          h('span', 'cu-temp' + (n.temp >= 85 ? ' hot' : ''), (temp ? '🌡 ' + temp : '')),
-          h('span', 'cu-bat' + (bat.pct != null && bat.pct <= 15 ? ' low' : ''), (bat.text ? '⚡ ' + bat.text : ''))));
+          h('span', 'cu-bat' + (bat.pct != null && bat.pct <= 15 ? ' low' : ''),
+            (bat.text ? (bat.ac ? '🔌 ' + bat.text : '⚡ ' + bat.text) : ''))));
       if (n.gpu != null) el.title = `GPU ${Math.round(n.gpu)}%${n.gpu_temp != null ? ' · ' + Math.round(n.gpu_temp) + '°C' : ''}${n.gpu_mem_total ? ' · ' + r1(n.gpu_mem_used / 1024) + '/' + Math.round(n.gpu_mem_total / 1024) + ' GB VRAM' : ''}`;
       return el;
     };
@@ -89,10 +93,13 @@ W.compute = {
       const bat = battery(n);
       const temp = n.temp == null ? null : Math.round(n.temp);
       const offline = !n.online;
+      const batBar = bat.ac
+        ? h('span', 'cu-solo-bat', '🔌 ' + bat.text)
+        : bar('BAT', 'cu-bat', bat.pct, bat.text || '—', bat.pct != null && bat.pct <= 15 ? ' low' : '');
       const bars = h('div', 'cu-solo-bars',
         bar('CPU', 'cu-cpu', cpu, cpuText),
         !compact ? bar('RAM', 'cu-ram', ramPct, ramText || '—') : null,
-        bar('BAT', 'cu-bat', bat.pct, bat.text || '—', bat.pct != null && bat.pct <= 15 ? ' low' : ''));
+        batBar);
       const foot = h('div', 'cu-solo-foot' + (offline ? ' off' : ''),
         h('span', 'cu-temp' + (n.temp >= 85 ? ' hot' : ''), temp != null ? '🌡 ' + temp + '°' : ''),
         h('span', 'cu-solo-meta', n.online ? (n.ping == null ? '' : Math.round(n.ping) + 'ms') : 'offline'));
@@ -118,7 +125,7 @@ W.compute = {
       if (at === lastAt && sig === lastNodes) return;
       lastAt = at; lastNodes = sig;
       if (devIco && nodes[0]) devIco.textContent = devIcon(nodes[0]);
-      rows.replaceChildren(nodes.length === 1 ? solo(nodes[0]) : nodes.map(row));
+      rows.replaceChildren(...(nodes.length === 1 ? [solo(nodes[0])] : nodes.map(row)));
     };
 
     return { update: render };
