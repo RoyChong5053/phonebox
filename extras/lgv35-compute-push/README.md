@@ -102,6 +102,25 @@ keep failing. Add Termux to the battery optimisation whitelist as well (`adb she
 - Without either, starting Termux and running `~/phonebox/start.sh` is enough; the collector then keeps running
   while the device is awake.
 
+## PC-side reverse keeper
+
+The collector pushes to `http://127.0.0.1:8799` on the phone, which must map back to the agent's no-auth local HTTP
+port over USB via `adb reverse tcp:8799 -> tcp:8765`. Two things break that mapping, so a tiny **PC-side** keeper holds
+it (the phone has no adb, so the computer must):
+
+- `adb` wipes **every** reverse rule on each USB reconnect, and
+- the agent only re-asserts its own panel reverse (`tcp:8765`), not the collector's `tcp:8799`.
+
+`maintain_reverse.sh` removes and re-adds `tcp:8799 -> tcp:8765` every 10s — a safe no-op when the phone isn't plugged
+in. It runs as a `systemctl --user` unit `phonebox-compute-reverse.service` (`Restart=always`, see `service.d/`), kept
+alive across logout and reboots by:
+
+```sh
+loginctl enable-linger "$USER"
+```
+
+This keeps the collector pushing across USB reconnects and PC reboots without touching anything on the phone.
+
 ## Payload
 
 ```json
@@ -125,8 +144,10 @@ Memory is in MB. A value the node cannot report is `null`, never `0`.
 
 ## Limits
 
-- **Android CPU is not available.** Android 12+ hides `/proc/stat` from apps and toybox `top` reports a constant
-  `800%idle`, so `cpu` stays `null` for `kind: "android"` (the widget shows `—`).
+- **Android CPU is collected when readable.** On nodes whose `/proc/stat` is accessible the load is read directly.
+  Where `/proc/stat` is denied and toybox `top` reports a bogus constant `800%idle` (a stock `u0_a…` device),
+  `cpu` is instead summed from the per-process `%CPU` column of the last `top` sampling block — accurate even
+  though `top`'s aggregate row is not. A node that truly cannot report CPU still sends `null` (widget shows `—`).
 - Thermal sensors differ per device; a node without readable `thermal_zone`/`hwmon` reports `temp: null`.
 - `nvidia-smi` is used when present; AMD/Intel GPUs are not polled.
 - When neither endpoint is reachable (PC off, or phone on a charger without Wi-Fi mode), the collector keeps

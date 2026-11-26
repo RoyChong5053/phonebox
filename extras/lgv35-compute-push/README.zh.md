@@ -124,10 +124,28 @@ printf %s '<agent 设置里的 webhook token>' > ~/.config/phonebox-compute/toke
 chmod 600 ~/.config/phonebox-compute/token
 ```
 
+## PC 侧 reverse 守护
+
+采集器推到手机上的 `http://127.0.0.1:8799`，需经 USB 用 `adb reverse tcp:8799 -> tcp:8765` 映射回 agent 的本地免认证
+HTTP 端口。这个映射有两个天敌，所以需要一个极小的 **PC 侧** 守护（手机没有 adb，只能由电脑维护）：
+
+- `adb` 每次 USB 重连都会**清空所有** reverse 规则，而且
+- agent 只重新声明自己的 panel reverse（`tcp:8765`），不声明采集器的 `tcp:8799`。
+
+`maintain_reverse.sh` 每 10 秒移除并重新添加 `tcp:8799 -> tcp:8765`——手机没插时是安全的空操作。它以
+`systemctl --user` 单元 `phonebox-compute-reverse.service`（`Restart=always`，见 `service.d/`）运行，配合：
+
+```sh
+loginctl enable-linger "$USER"
+```
+
+即可在登出后、PC 重启后持续运行，跨 USB 重连和 PC 重启都能持续上报，手机端无需任何改动。
+
 ## 已知限制
 
-- **Android 节点没有 CPU%**：Android 12+ 禁止应用读 `/proc/stat`，toybox `top` 恒报 `800%idle`，所以
-  `cpu` 为 `null`，widget 显示 `—`。PC 节点不受影响。
+- **Android 节点可采集 CPU**：`/proc/stat` 可读的节点直接读取负载；当 `/proc/stat` 被拒、toybox `top` 恒报假的
+  `800%idle`（市售 `u0_a…` 设备）时，`cpu` 改为取最后一次 `top` 采样里各进程的 `%CPU` 列求和——即使 `top` 的聚合行
+  不准，逐进程求和仍准确。真正无法上报 CPU 的节点仍发 `null`（widget 显示 `—`）。PC 节点不受影响。
 - GT20 的温度传感器不可读，`temp` 为 `null`。
 - GPU 只支持 `nvidia-smi`（LOQ 的 RTX 4060），AMD/Intel 不采集。
 - 电脑关机或手机插充电器但没开 Wi-Fi 模式时，上报会失败并**退避重试**（间隔逐渐加大，最高 60s），

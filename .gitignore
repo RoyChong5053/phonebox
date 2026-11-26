@@ -55,6 +55,8 @@ extras/lgv35-compute-push/logs/
 extras/lgv35-compute-push/.pid
 extras/lgv35-compute-push/.ssh-*
 extras/lgv35-compute-push/nodes.json
+extras/lgv35-compute-push/__pycache__/
+extras/lgv35-compute-push/*.pyc
 
 # self-hosted build output
 /dist-selfhost/

@@ -1,0 +1,14 @@
+[Unit]
+Description=PhoneBox compute collector adb reverse keeper (phone tcp:8799 -> PC tcp:8765)
+Documentation=file:/home/roychong/app/phonebox/extras/lgv35-compute-push/maintain_reverse.sh
+After=dbus.service
+Wants=dbus.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bash /home/roychong/app/phonebox/extras/lgv35-compute-push/maintain_reverse.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

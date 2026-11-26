@@ -12,9 +12,10 @@ polled on the computer itself, and no SSH server is needed on the phone.
 
 Linux nodes are sampled over SSH with a single command per node: two /proc/stat reads
 0.7 s apart for the CPU percentage, then memory, battery, thermal/hwmon sensors and
-nvidia-smi. Android/Termux nodes report memory, battery and temperature only: Android
-blocks /proc/stat for apps, and toybox top reports a constant "800%idle", so CPU is
-left null instead of inventing a number.
+nvidia-smi. Android/Termux nodes report the same set: CPU comes from two /proc/stat
+reads when the kernel lets us in, otherwise from summing `top`'s per-process %CPU
+column across cores — the top aggregate header reports a constant "800%idle" on many
+builds and is therefore not trusted. A field the machine cannot report is null.
 
 Usage:
     python3 compute_push.py --once --dry-run     # print the payload, push nothing
@@ -123,8 +124,14 @@ LINUX_CMD = (
     "echo ---GPU; " + GPU
 )
 
+# A /proc/stat two-read block (accurate when the kernel lets us in) plus a full
+# `top -n 2` dump whose per-process %CPU we sum ourselves: on many Android builds the
+# top aggregate header is broken (always ~100% idle), but the per-process column is fine.
+STAT_BLOCK = "cat /proc/stat 2>/dev/null | head -1; sleep 0.7; cat /proc/stat 2>/dev/null | head -1"
+
 ANDROID_CMD = (
-    "top -n 1 -b 2>/dev/null | head -5; "
+    "echo ---HEAD; " + STAT_BLOCK + "; echo ---TOP; "
+    "top -n 2 -d 1 -b 2>/dev/null; "
     "echo ---MEM; head -3 /proc/meminfo; "
     "echo ---SYS; nproc; "
     "echo ---PWR; " + PWR_ANDROID + "; "
@@ -163,6 +170,72 @@ def cpu_pair(head):
         return max(0.0, min(100.0, 100.0 - idle * 100.0 / total))
     except Exception:
         return None
+
+
+# States toybox `top` puts in the S (state) column, right before the per-process %CPU.
+_TOP_STATES = frozenset("RSDIZTW")
+
+
+def cpu_from_top(out):
+    """Total CPU use across all cores from a toybox/busybox `top -n N -b` dump.
+
+    The aggregate header line is unreliable on many Android builds (it reports ~100%
+    idle even under load), so we sum the per-process %CPU column of the LAST sample
+    instead. Returns 0..100 (a value past a core's speed is possible on multi-core),
+    or None when top gave us nothing we could read.
+    """
+    blocks, cur = [], []
+    for ln in out.splitlines():
+        # an aggregate line looks like "800%cpu   0%user ... 800%idle ..."
+        if "%cpu" in ln and "%idle" in ln:
+            blocks.append(cur); cur = []
+        else:
+            cur.append(ln)
+    if cur:
+        blocks.append(cur)
+    total = 0.0
+    got = False
+    for ln in blocks[-1]:
+        toks = ln.split()
+        for i, t in enumerate(toks):
+            if t in _TOP_STATES and i + 1 < len(toks):
+                try:
+                    pct = float(toks[i + 1])
+                except ValueError:
+                    break
+                if pct > 0:
+                    total += pct
+                    got = True
+                break
+    return max(0.0, min(100.0, total)) if got else None
+
+
+def cpu_from_head(head):
+    """CPU % for one node: /proc/stat two reads when readable (accurate), else top."""
+    stat = [ln for ln in head.splitlines()
+            if ln.startswith("cpu ") and re.search(r"\d+", ln.split(" ", 1)[1])]
+    if len(stat) >= 2:
+        return cpu_pair("\n".join(stat[:2]))
+    return cpu_from_top(head)
+
+
+def cpu_stat_local():
+    """CPU % from /proc/stat, read twice on the local machine (works in Termux as the
+    owning user). None if /proc/stat is not readable here (some Android sandboxes hide
+    it); callers then fall back to top."""
+    try:
+        with open("/proc/stat", encoding="utf-8", errors="ignore") as f:
+            a = [int(x) for x in f.read().splitlines()[0].split()[1:9]]
+        time.sleep(0.5)
+        with open("/proc/stat", encoding="utf-8", errors="ignore") as f:
+            b = [int(x) for x in f.read().splitlines()[0].split()[1:9]]
+    except Exception:
+        return None
+    idle = (b[3] + b[4]) - (a[3] + a[4])
+    total = sum(b) - sum(a)
+    if total <= 0:
+        return None
+    return max(0.0, min(100.0, 100.0 - idle * 100.0 / total))
 
 
 def meminfo(text):
@@ -330,17 +403,20 @@ def probe_linux(node):
 
 
 def probe_android(node):
-    out = ssh(node, ANDROID_CMD)
+    out = ssh(node, ANDROID_CMD, timeout=12)
     if not out:
         return {"online": False}
     sec = split_sections(out)
     used, total = meminfo(sec.get("MEM", ""))
     cores, _, _ = system_info(sec.get("SYS", ""))
     bat, state, ac = parse_battery(sec.get("PWR", ""))
+    cpu = cpu_from_head(sec.get("HEAD", ""))
     return {
         "online": total is not None,
-        # Android hides /proc/stat from apps and toybox top always reports 800%idle
-        "cpu": None, "cores": cores, "load": None, "uptime": None,
+        # Android may hide /proc/stat (then top's per-process sum is used); the load
+        # field is unused by the widget, `cpu` (0..100) is what gets displayed.
+        "cpu": None if cpu is None else round(cpu, 1),
+        "cores": cores, "load": None, "uptime": None,
         "ram_used": used, "ram_total": total,
         "bat": bat, "bat_state": state, "ac": ac,
         "temp": parse_temp(sec.get("TEMP", "")),
@@ -365,8 +441,13 @@ def probe_local(node):
                 zones.append(f"TZ:{kind}:{t}")
         except OSError:
             pass
+    cpu = cpu_stat_local()
+    if cpu is None:  # /proc/stat hidden here: fall back to top's per-process sum
+        cpu = cpu_from_top(run("top -n 2 -d 1 -b 2>/dev/null", timeout=8))
     return {
-        "online": True, "cpu": None, "cores": os.cpu_count(),
+        "online": True,
+        "cpu": None if cpu is None else round(cpu, 1),
+        "cores": os.cpu_count(),
         "load": None, "uptime": None,
         "ram_used": used, "ram_total": total,
         "bat": bat, "bat_state": state, "ac": ac,
