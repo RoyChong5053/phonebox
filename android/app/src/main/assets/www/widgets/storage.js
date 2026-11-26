@@ -1,28 +1,29 @@
-import { API, PANEL_HEADERS, chart, color, cssVar, D, fmtMem, h, rateStr, t, toast } from '../main.js';
+import { API, PANEL_HEADERS, chart, color, cssVar, D, fmtMem, h, HIST, rateStr, t, toast } from '../main.js';
 import { W } from '../registry.js';
 
 // Computer widgets that watch storage: the SSD throughput and the temp folder.
-const HISTORY = 60;
-const push = (a, v) => { a.push(v || 0); if (a.length > HISTORY) a.shift(); };
+// The chart helper lays out HIST points across the canvas, so the history caps must match or the curve leaves the
+// left edge blank.
+const push = (a, v) => { a.push(v || 0); if (a.length > HIST) a.shift(); };
 
 // ---------------------------------------------------------------- disk I/O
 W.diskiostat = {
   needs: ['state'],
   create(box, { o }) {
     const filter = String(o.device || '').trim().toLowerCase();
-    const head = h('div', 's-head', h('span', 's-label', o.title || t('w.diskIo')), h('span', 's-name', ''));
+    const head = h('div', 's-head io-head', h('span', 's-label', o.title || t('w.diskIo')), h('span', 'io-peak', ''), h('span', 's-name', ''));
     const body = h('div', 'io-body');
     const canvas = h('canvas', 'io-chart');
     box.append(head, body, canvas);
     box.style.setProperty('--c', cssVar('--net'));
     const read = [], write = [];
     let lastKey = '';
+    const peak = head.querySelector('.io-peak');
 
     const row = (d) => h('div', 'io-row',
       h('span', 'io-name', d.name),
-      h('span', 'io-rate', h('b', null, 'R '), rateStr(d.readBps).join(' ')),
-      h('span', 'io-rate', h('b', null, 'W '), rateStr(d.writeBps).join(' ')),
-      h('span', 'io-busy', h('span', 'io-track', h('i')), h('em', null, Math.round(d.busyPct) + '%')));
+      h('span', 'io-rate', h('b', null, 'R '), rateStr(d.readBps).join(' '), h('b', null, ' · W '), rateStr(d.writeBps).join(' ')),
+      h('span', 'io-meta', h('span', 'io-track', h('i')), h('em', null, Math.round(d.busyPct) + '%')));
 
     return {
       update() {
@@ -47,9 +48,16 @@ W.diskiostat = {
           { data: read, color: color('--net'), max },
           { data: write, color: color('#f59e0b'), max },
         ], { grid: true });
+        // peak throughput seen in the current window: how close the drive gets to its rated speed.
+        peak.textContent = 'R ' + rateStr(Math.max(...read)).join(' ') + ' · W ' + rateStr(Math.max(...write)).join(' ');
         body.replaceChildren(...list.slice(0, 4).map((d) => {
           const e = row(d);
-          e.querySelector('.io-busy i').style.width = Math.min(100, d.busyPct) + '%';
+          const track = e.querySelector('.io-meta i');
+          track.style.width = Math.min(100, d.busyPct) + '%';
+          // busy% is the healthiest single signal: green calm, amber loading, red pinched.
+          const col = d.busyPct > 90 ? 'var(--err)' : d.busyPct > 70 ? '#fbbf24' : '';
+          track.style.background = col;
+          e.querySelector('.io-meta em').style.color = col;
           return e;
         }));
       },
