@@ -2117,10 +2117,16 @@ export async function loadPush() {
 
 export function setOnline(on) {
   document.body.classList.toggle('offline', !on);
-  if (on && online !== true) { loadConfig(); loadQuotas(); loadWork(); loadPush(); loadApprovals(); loadCalendar(); }
-  const changed = online !== on;
+  const was = online;
+  if (on && was !== true) { loadConfig(); loadQuotas(); loadWork(); loadPush(); loadApprovals(); loadCalendar(); }
   online = on;
-  if (changed) emit('state');
+  if (was !== on) {
+    // Settings › Page switching: the page that works without the computer while it is away, and the page to
+    // return to when it comes back (empty = stay where the panel is).
+    const id = on ? (was === false ? cfg.display?.onlinePage : null) : cfg.display?.offlinePage;
+    if (id) { const i = pages.findIndex((p) => p.id === id); if (i >= 0 && i !== curPage) goPage(i, true); }
+    emit('state');
+  }
 }
 
 export function applyState(s, replayGen = null) {
@@ -2221,7 +2227,7 @@ export async function poll() {
     }
     catch (_) { if (!streaming()) setOnline(false); }
   }
-  setTimeout(poll, 1000);
+  setTimeout(poll, online === false ? 12_000 : 1_000);
 }
 
 // The status pulses (session dots, OBS LED, on-air sign, dictation mic, radio equalizer) are stepped here, not by CSS animations:

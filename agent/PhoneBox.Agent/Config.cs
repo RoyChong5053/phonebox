@@ -190,6 +190,11 @@ public sealed class DisplayConfig
     public bool FollowComputerLock { get; set; }
     /// <summary>The page the panel returns to (idle return, Back); null = the first page.</summary>
     public string? HomePage { get; set; }
+    /// <summary>The page shown while the computer cannot be reached; null = stay on the current page. Pick a page whose
+    /// widgets work without the agent (clock, calendar).</summary>
+    public string? OfflinePage { get; set; }
+    /// <summary>The page shown when the computer comes back; null = stay on the current page.</summary>
+    public string? OnlinePage { get; set; }
     /// <summary>Seconds the panel counts down ("Switching to … in 3") before a rule or the idle return changes the page; 0 = at once.</summary>
     public int SwitchCountdownSec { get; set; } = 3;
     /// <summary>Rules wait until the panel has not been touched for this many seconds, so they never pull a page away from under your finger.</summary>
@@ -580,6 +585,8 @@ public sealed partial class ConfigStore(string path)
             : originalPageIds.TryGetValue(id.Trim(), out var trimmed) ? trimmed
             : id.Trim();
         c.Display.HomePage = string.IsNullOrWhiteSpace(c.Display.HomePage) ? null : PageId(c.Display.HomePage).Trim();
+        c.Display.OfflinePage = string.IsNullOrWhiteSpace(c.Display.OfflinePage) ? null : PageId(c.Display.OfflinePage).Trim();
+        c.Display.OnlinePage = string.IsNullOrWhiteSpace(c.Display.OnlinePage) ? null : PageId(c.Display.OnlinePage).Trim();
 
         var used = new HashSet<string>();
         c.Shortcuts = (c.Shortcuts ?? []).Where(s => s is not null).ToList(); // "shortcuts": [null] in a hand-written file

@@ -13,8 +13,12 @@ locally, and it never pulls code from `ersinkoc/phonebox`.
 - **The panel document is served by the agent** (`/panel/` through the app's `/agent/` proxy), and the agent's USB
   allowlist includes `/panel` and `/api/tmp`. This is what lets the phone recover from an agent restart and shows the
   local Storage / Temp / Compute widgets without a new APK.
-- **A failed panel load shows a retrying page** instead of the raw `{"error":"offline"}` JSON: the document reloads
-  itself every 3 seconds until the agent answers, so a restart or an unplugged cable no longer leaves a dead screen.
+- **The panel loads from the APK when the agent cannot answer.** The document and its modules ride in `assets/www/`
+  too; when `/panel/*` is unreachable the app serves the same files locally, so the panel boots with its cached layout
+  and shows the clock/calendar instead of a dead screen. Only when even the APK copy is missing does the document fall
+  back to a retrying "PC not connected" page.
+- **Settings › Page switching › Offline page / Online page** picks the page shown while the computer is away (e.g. a
+  clock + calendar page that needs no agent) and the page to return to when it comes back.
 
 ## One-time setup (already done on this machine)
 

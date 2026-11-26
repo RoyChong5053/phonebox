@@ -96,7 +96,7 @@ class AgentStream(private val link: AgentLink, private val deliver: (event: Stri
                 synchronized(gate) { if (current === body) current = null } // a newer thread may own it already
             }
             if (opened) dispatch(gen, "close", "{}")
-            if (alive()) try { Thread.sleep(if (opened) 300 else 2000) } catch (_: InterruptedException) {}
+            if (alive()) try { Thread.sleep(if (opened) 300 else 5000) } catch (_: InterruptedException) {}
         }
     }
 }

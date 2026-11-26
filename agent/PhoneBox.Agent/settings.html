@@ -701,6 +701,10 @@ nav a.on::before { color: var(--accent); }
         <div class="grid2">
           <div class="field"><label data-i18n="s.pageSwitch.homePage">Home page</label><select id="homePageSel" onchange="cfg.display.homePage = this.value || null; changed(); renderPageEditor()"></select>
             <span class="hint" data-i18n="s.pageSwitch.homePageHint">Where the idle return and the Back key go.</span></div>
+          <div class="field"><label data-i18n="s.pageSwitch.offlinePage">Offline page</label><select id="offlinePageSel" onchange="cfg.display.offlinePage = this.value || null; changed()"></select>
+            <span class="hint" data-i18n="s.pageSwitch.offlinePageHint">Shown when the computer cannot be reached; pick a page that needs no computer (clock, calendar).</span></div>
+          <div class="field"><label data-i18n="s.pageSwitch.onlinePage">Online page</label><select id="onlinePageSel" onchange="cfg.display.onlinePage = this.value || null; changed()"></select>
+            <span class="hint" data-i18n="s.pageSwitch.onlinePageHint">Shown when the computer comes back; leave empty to stay on the current page.</span></div>
           <div class="field"><label data-i18n="s.pageSwitch.backHome">Back home after (seconds without a touch, 0 = never)</label><input type="number" min="0" max="3600" data-bind="display.idleReturnSec" data-type="int">
             <span class="hint" data-i18n="s.pageSwitch.backHomePerPage">Each page can override this (page editor › Back home after).</span></div>
           <div class="field"><label data-i18n="s.pageSwitch.countdown">Countdown before switching (seconds, 0 = at once)</label><input type="number" min="0" max="30" data-bind="display.switchCountdownSec" data-type="int"></div>
@@ -1273,8 +1277,17 @@ const isHome = (p) => (cfg.display.homePage ? cfg.display.homePage === p.id : cf
 function fillHomeSelect() {
   const sel = $('homePageSel');
   if (!sel) return;
+  const fill = (id, value) => {
+    const s = $(id);
+    if (!s) return;
+    s.replaceChildren(h('option', { value: '' }, t('s.js.stayOnCurrent')),
+      ...cfg.pages.filter((p) => p.id).map((p) => h('option', { value: p.id, selected: p.id === value }, plain(`${p.icon || ''} ${p.title}`))));
+    s.value = value || '';
+  };
   sel.replaceChildren(h('option', { value: '' }, t('s.js.firstPage')), ...cfg.pages.filter((p) => p.id).map((p) => h('option', { value: p.id, selected: p.id === cfg.display.homePage }, plain(`${p.icon || ''} ${p.title}`))));
   sel.value = cfg.display.homePage || '';
+  fill('offlinePageSel', cfg.display.offlinePage);
+  fill('onlinePageSel', cfg.display.onlinePage);
 }
 
 function renderPageEditor() {

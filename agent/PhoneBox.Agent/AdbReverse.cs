@@ -205,6 +205,9 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
                 await Adb(adb, $"-s {d} shell settings put secure screensaver_activate_on_dock 0", ct);
                 await Adb(adb, $"-s {d} shell settings put secure screensaver_activate_on_sleep 0", ct);
                 await Adb(adb, $"-s {d} shell settings put global stay_on_while_plugged_in 7", ct);
+                // Battery optimisation may otherwise put the panel to sleep while the computer is away; a whitelisted
+                // app keeps its network and its WebView alive (old Android has no cmd deviceidle: ignore the exit).
+                await Adb(adb, $"-s {d} shell cmd deviceidle whitelist +net.oxog.phonebox.deskpanel", ct, anyExit: true);
                 _awakeSet.Add(d);
                 log.LogInformation("{Device}: screen saver off, stays awake while plugged in", d);
             }

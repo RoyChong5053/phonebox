@@ -14,6 +14,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.SystemClock
 import android.os.Bundle
@@ -31,6 +32,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import android.webkit.JavascriptInterface
 import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -80,27 +82,42 @@ class MainActivity : Activity(), SensorEventListener {
             runOnUiThread { if (!destroyed) web.evaluateJavascript(js, null) }
         }
 
-        web = WebView(this)
-        web.setBackgroundColor(0xFF000000.toInt())
+        // Lets you debug the panel from the computer via chrome://inspect.
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        web = buildWebView()
         setContentView(web)
 
-        with(web.settings) {
+        // The panel UI itself is loaded through the same /agent/* proxy as the API: the agent serves the document,
+        // its scripts, styles and widget modules from the same embedded www/ the data comes from, so a new widget
+        // only needs a new agent build, not a new APK. When the agent cannot answer, proxy() serves the same files
+        // from the APK instead, so the panel still boots offline (cached layout, clock, calendar).
+        web.loadUrl(PANEL_URL)
+        hideSystemUi()
+        handlePairingLink(intent)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun buildWebView(): WebView {
+        val view = WebView(this)
+        view.setBackgroundColor(0xFF000000.toInt())
+
+        with(view.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_NO_CACHE
             textZoom = 100
         }
-        web.isVerticalScrollBarEnabled = false
-        web.isHorizontalScrollBarEnabled = false
-        web.webChromeClient = object : WebChromeClient() {
+        view.isVerticalScrollBarEnabled = false
+        view.isHorizontalScrollBarEnabled = false
+        view.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                 if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
                     Log.e("PhoneBoxWeb", "${message.sourceId()}:${message.lineNumber()} ${message.message()}")
                 return true
             }
         }
-        web.webViewClient = object : WebViewClient() {
+        view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url
                 if (url.host == ASSET_HOST && url.path?.startsWith("/agent/") == true)
@@ -115,19 +132,32 @@ class MainActivity : Activity(), SensorEventListener {
             // never runs in iframes), and only when it shows the panel. Bridge calls before it arrives get nothing.
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) = giveKey(view, url)
             override fun onPageFinished(view: WebView, url: String?) = giveKey(view, url)
+
+            // A dead renderer makes its WebView unusable and, without this override, WebView kills the app. Rebuild
+            // the panel instead: the clock and calendar come back at once, even when the computer is away.
+            override fun onRenderProcessGone(dead: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (destroyed) return true
+                val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) detail.didCrash() else false
+                Log.w("PhoneBoxWeb", "renderer gone (crashed=$crashed); rebuilding the panel")
+                runOnUiThread { replaceWebView(dead) }
+                return true
+            }
         }
         if (documentStartKey)
-            WebViewCompat.addDocumentStartJavaScript(web, "window.__phoneboxKey='$bridgeKey';", setOf("https://$ASSET_HOST"))
-        web.addJavascriptInterface(Bridge(), "Android")
-        // Lets you debug the panel from the computer via chrome://inspect.
-        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+            WebViewCompat.addDocumentStartJavaScript(view, "window.__phoneboxKey='$bridgeKey';", setOf("https://$ASSET_HOST"))
+        view.addJavascriptInterface(Bridge(), "Android")
+        return view
+    }
 
-        // The panel UI itself is loaded through the same /agent/* proxy as the API: the agent serves the document,
-        // its scripts, styles and widget modules from the same embedded www/ the data comes from, so a new widget
-        // only needs a new agent build, not a new APK.
-        web.loadUrl("https://$ASSET_HOST/agent/panel/index.html")
+    /** A renderer that died takes its WebView with it: build a new one and load the panel again. */
+    private fun replaceWebView(dead: WebView) {
+        if (destroyed || web !== dead) return
+        (dead.parent as? ViewGroup)?.removeView(dead)
+        dead.destroy()
+        web = buildWebView()
+        setContentView(web)
+        web.loadUrl(PANEL_URL)
         hideSystemUi()
-        handlePairingLink(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -195,26 +225,79 @@ class MainActivity : Activity(), SensorEventListener {
         val mime = ct.substringBefore(';').trim()
         val charset = if (ct.contains("charset=")) ct.substringAfter("charset=").trim() else null
         val status = if (r.code in 100..599 && r.code !in 300..399) r.code else 502
-        // The panel document is the whole screen: while the agent is unreachable (a restart, USB not ready yet,
-        // the computer asleep) show a self-retrying "PC not connected" page instead of the raw {"error":"offline"}
-        // JSON the proxy answers for everything else.
-        if (status >= 500 && path == "/panel/index.html") {
+        // The panel document and its modules also ride in the APK (assets/www). When the agent is unreachable (a
+        // restart, USB not ready yet, the computer asleep) serve the same files from there: the panel boots with its
+        // cached layout and shows the clock/calendar instead of the raw {"error":"offline"} JSON. Only the document
+        // falls back to the self-retrying "PC not connected" page when even the APK copy is missing.
+        if (status >= 500 && path.startsWith("/panel/")) {
             try { r.body.close() } catch (_: Exception) {}
-            return offlineDocument()
+            val rel = path.removePrefix("/panel/").ifEmpty { "index.html" }
+            localPanel(rel)?.let { return it }
+            if (rel == "index.html") return offlineDocument()
+            return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", NO_STORE,
+                java.io.ByteArrayInputStream(ByteArray(0)))
         }
         return WebResourceResponse(mime, charset, status, if (status < 400) "OK" else "Error", NO_STORE, r.body)
     }
 
-    /** Stands in for the panel document until the agent answers again; reloads itself so the panel recovers alone. */
+    /** A file from the APK's bundled www/ (the same panel the agent serves), or null when it is not there. */
+    private fun localPanel(rel: String): WebResourceResponse? = try {
+        if (rel.contains("..") || rel.startsWith("/")) null
+        else assetLoader.shouldInterceptRequest(Uri.parse("https://$ASSET_HOST/assets/www/$rel"))?.also {
+            // the panel is made of ES modules, which need a JavaScript MIME type
+            if (rel.endsWith(".js")) it.mimeType = "text/javascript"
+        }
+    } catch (_: Exception) { null }
+
+    /** The offline page, shown only when even the APK copy of the panel is missing: a self-contained clock + month
+     *  calendar (no network), reading the cached accent + hour-12 preference, that recovers on its own. It ticks and
+     *  reloads every 30 s, and reloads the moment the agent answers again, so the real panel takes over without a tap. */
     private fun offlineDocument(): WebResourceResponse {
         val html = """<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{height:100%;margin:0;background:#000;color:#9aa4b2;font:500 28px/1.4 system-ui,sans-serif}
-body{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:16px;text-align:center}
-.dot{width:14px;height:14px;border-radius:50%;background:#2dd4bf;animation:p 1.2s ease-in-out infinite}
-@keyframes p{0%,100%{opacity:.25}50%{opacity:1}}</style></head>
-<body><div class="dot"></div><div>PC not connected</div>
-<script>setTimeout(function(){location.reload()},3000)</script></body></html>"""
+<style>*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;align-items:center;justify-content:center;gap:24px;flex-direction:column;
+  background:#000;color:#9aa4b2;font:500 16px/1.4 system-ui,sans-serif;padding:6vh 4vw;text-align:center}
+#clock{display:flex;flex-direction:column;align-items:center}
+#t{font-size:clamp(48px,16vw,140px);line-height:1;letter-spacing:1px}
+#date{font-size:clamp(15px,4.2vw,28px);margin-top:1.4vh;opacity:.85}
+#cal{font-family:ui-monospace,monospace;font-size:clamp(9px,2.4vw,13px);line-height:1.6;
+  border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:8px 12px;text-align:left}
+#cal .hd{font-weight:600;letter-spacing:1px;text-align:center;margin-bottom:2px}
+#cal .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:1px}
+#cal .d{opacity:.5;text-align:center}
+#cal .now{font-weight:700;opacity:1}
+.note{position:fixed;left:0;right:0;bottom:0;padding:3vh 0;font-size:clamp(11px,3vw,15px);opacity:.6}
+</style></head>
+<body>
+<div id="clock"><div id="t"></div><div id="date"></div></div>
+<div id="cal"></div>
+<div class="note">PC not connected &mdash; waiting for computer &hellip;</div>
+<script>(function(){
+var ACCENT='#2dd4bf',H12=true;
+try{var c=localStorage.getItem('cfg');if(c){var g=JSON.parse(c);if(g.display){var h=g.display.accent;if(h){var m=/(^#?([0-9a-fA-F]{6}))/.exec(h);if(m){ACCENT=('#'+m[2]).toLowerCase();}}if(g.display.hour12!==undefined){H12=g.display.hour12;}}}}catch(e){}
+document.querySelector('#t').style.color=ACCENT;
+var DN=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MN=['January','February','March','April','May','June','July','August','September','October','November','December'];
+var pad=function(n){return (n<10?'0':'')+n;};
+function render(){
+  var d=new Date(),hh=d.getHours(),ap=' PM',amph;
+  if(H12){if(hh>=12){ap=' PM';amph=hh-12;}else{ap=' AM';amph=hh;}if(amph===0)amph=12;hh=amph;}
+  document.getElementById('t').textContent=pad(hh)+':'+pad(d.getMinutes())+':'+pad(d.getSeconds())+ap;
+  document.getElementById('date').textContent=DN[d.getDay()]+', '+MN[d.getMonth()]+ ' '+d.getDate()+', '+d.getFullYear();
+  var y=d.getFullYear(),m=d.getMonth(),first=new Date(y,m,1).getDay(),last=new Date(y,m+1,0).getDate(),today=d.getDate();
+  var r='<div class="hd"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div><div class="grid">';
+  for(var i=0;i<first;i++){r+='<span class="d"></span>';}
+  for(var day=1;day<=last;day++){r+='<span class="d'+(day===today?' now':'')+''+(day===today?' style="color:'+ACCENT+'"':'')+'">'+day+'</span>';}
+  r+='</div>';
+  document.getElementById('cal').innerHTML=MN[m]+' '+y+' '+r;
+}
+render();setInterval(render,1000);
+// recover as soon as the agent answers again, not only on the 30 s tick
+setTimeout(function(){try{fetch('/agent/api/state').then(function(r){if(r.status<400)location.reload();})}catch(e){}}
+,4000);
+setTimeout(function(){location.reload()},30000);
+})();</script></body></html>"""
         return WebResourceResponse("text/html", "utf-8", 200, "OK", NO_STORE,
             java.io.ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
     }
@@ -518,6 +601,7 @@ body{display:flex;align-items:center;justify-content:center;flex-direction:colum
 
     companion object {
         private const val ASSET_HOST = "appassets.androidplatform.net"
+        private val PANEL_URL = "https://$ASSET_HOST/agent/panel/index.html"
         private val NO_STORE = mapOf("Cache-Control" to "no-store")
         private const val PANEL_HEADER = "X-PhoneBox-Panel"
         private val READ_ONLY_IMAGES = setOf("/agent/api/art", "/agent/api/procs/icon", "/agent/api/controls/radio-logo", "/agent/api/apps/icon", "/agent/api/discord/img", "/agent/api/shortcuts/icon")
