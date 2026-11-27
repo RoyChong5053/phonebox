@@ -21,7 +21,8 @@ public sealed record GpuInfo(string Name, double? Util, double? Temp, double? Po
 
 public sealed record DiskInfo(string Name, double UsedGb, double TotalGb);
 
-public sealed record PcSnapshot(double? Cpu, double? CpuTemp, string CpuName, double RamUsedGb, double RamTotalGb,
+public sealed record PcSnapshot(double? Cpu, double? CpuTemp, string CpuName, double? CpuClockGhz, double? CpuPowerW,
+    double RamUsedGb, double RamTotalGb,
     GpuInfo? Gpu, double NetDownBps, double NetUpBps, IReadOnlyList<DiskInfo> Disks, long UptimeSec,
     IReadOnlyList<GpuInfo>? Gpus = null, IReadOnlyList<DiskIoInfo>? DiskIo = null, TmpInfo? Tmp = null);
 
@@ -35,6 +36,8 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
     // GPU sources, highest priority first: nvidia-smi, LibreHardwareMonitor, the OS (D3DKMT + counters / sysfs / ioreg)
     private volatile IReadOnlyList<GpuInfo>? _nvidia, _lhmGpus, _osGpus;
     private double? _cpuTemp;
+    private double? _cpuClock; // running clock in GHz (opt-in via config)
+    private double? _cpuPower; // package power in watts (opt-in, needs a privileged reader)
     private double? _appleGpuTemp; // macOS: the GPU's temperature from the SMC, added to the ioreg GPU
     private IReadOnlyList<DiskInfo> _disks = [];
 
@@ -44,6 +47,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
     {
         _ = Task.Run(() => GpuLoop(ct), ct);
         _ = Task.Run(() => CpuTempLoop(ct), ct);
+        _ = Task.Run(() => CpuClockPowerLoop(ct), ct);
         _ = Task.Run(() => TmpLoop(ct), ct);
 
         var (idle0, total0) = CpuTimes();
@@ -77,6 +81,8 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                 Cpu: cpu is { } c ? Math.Round(c, 1) : null,
                 CpuTemp: _cpuTemp,
                 CpuName: _cpuName,
+                CpuClockGhz: _cpuClock,
+                CpuPowerW: _cpuPower,
                 RamUsedGb: Math.Round(memUsed / Gb, 1),
                 RamTotalGb: Math.Round(memTotal / Gb, 1),
                 Gpu: gpus.FirstOrDefault(),
@@ -88,6 +94,56 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                 DiskIo: _diskIo,
                 Tmp: _tmp);
         }
+    }
+
+    /// <summary>
+    /// Sample the CPU running clock (GHz) and package power (W) periodically. The clock needs no permission;
+    /// package power is opt-in (config › CPU) and needs a privileged reader. Both fall back to null so a missing
+    /// sensor just leaves that value out of the widget.
+    /// </summary>
+    private async Task CpuClockPowerLoop(CancellationToken ct)
+    {
+        var showClock = config?.Get().Cpu.ShowClock != false;
+        var showPower = config?.Get().Cpu.ShowPower == true;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                _cpuClock = showClock ? CpuPower.ClockGhz() : null;
+                _cpuPower = CpuPower.Read(showPower);
+            }
+            catch (Exception ex) { log.LogDebug("cpu-sensors: {Msg}", ex.Message); }
+            await Task.Delay(2000, ct);
+        }
+    }
+
+    /// <summary>
+    /// LibreHardwareMonitor's CPU package watts and core clock (GHz), from the same data.json the GPU loop already
+    /// parsed. A CPU node is recognised the same way <see cref="FindCpuTemp"/> does; only the package-level power
+    /// and the non-bus clocks are taken.
+    /// </summary>
+    internal static (double? ClockGhz, double? PowerW)? FindCpuLhm(JsonElement root)
+    {
+        double? clock = null, power = null;
+        void Visit(JsonElement node, bool inCpu)
+        {
+            if (node.ValueKind != JsonValueKind.Object) return;
+            inCpu = inCpu || IsCpuNode(node);
+            if (inCpu && StrProp(node, "Text") is { } text && StrProp(node, "Value") is { } raw
+                && Gpus.ParseLhmValue(raw, StrProp(node, "Type") ?? StrProp(node, "GroupId")) is { } parsed)
+            {
+                if (parsed.Kind == "power" && (text.Contains("Package", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("Total", StringComparison.OrdinalIgnoreCase) || text.Contains("CPU", StringComparison.OrdinalIgnoreCase)))
+                    power = Math.Round(parsed.Value, 1);
+                else if (parsed.Kind == "clock" && !text.Contains("Bus", StringComparison.OrdinalIgnoreCase)
+                         && !text.Contains("Memory", StringComparison.OrdinalIgnoreCase))
+                    clock = Math.Max(clock ?? 0, parsed.Value / 1000.0); // MHz → GHz
+            }
+            if (node.TryGetProperty("Children", out var kids) && kids.ValueKind == JsonValueKind.Array)
+                foreach (var k in kids.EnumerateArray()) Visit(k, inCpu);
+        }
+        Visit(root, false);
+        return (clock, power);
     }
 
     private Task GpuLoop(CancellationToken ct)
@@ -265,6 +321,7 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                     log.LogDebug("lhm gpu: {Msg}", ex.Message);
                     _lhmGpus = null;
                 }
+                if (FindCpuLhm(doc.RootElement) is { } cpu) CpuPower.SetLhm(cpu.Value.ClockGhz, cpu.Value.PowerW);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch

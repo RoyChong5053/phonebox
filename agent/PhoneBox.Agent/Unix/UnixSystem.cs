@@ -71,6 +71,26 @@ public static partial class UnixSystem
         return null;
     }
 
+    /// <summary>Current CPU frequency in GHz (Linux cpufreq, macOS sysctl); null when it cannot be read. No permission needed.</summary>
+    public static double? CpuClockGhz()
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            // hw.cpufrequency is cycles/second; a brand-friendly fallback exists on some macOS versions.
+            var hz = double.TryParse(Sh.Run("sysctl", "-n", "hw.cpufrequency")?.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
+            return hz > 0 ? Math.Round(hz / 1e9, 2) : null;
+        }
+        // Linux: scaling_cur_freq (the active frequency) first, then the max it can boost to. Both are kHz.
+        foreach (var rel in new[] { "cpu0/cpufreq/scaling_cur_freq", "cpu0/cpufreq/cpuinfo_max_freq" })
+        {
+            var path = "/sys/devices/system/cpu/" + rel;
+            if (File.ReadAllText(path).Trim() is { } s
+                && double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var khz) && khz > 0)
+                return Math.Round(khz / 1_000_000.0, 2); // kHz → GHz
+        }
+        return null;
+    }
+
     [DllImport("/usr/lib/libSystem.dylib")] private static extern uint mach_host_self();
     [DllImport("/usr/lib/libSystem.dylib")] private static extern int host_statistics(uint host, int flavor, [In, Out] int[] info, ref int count);
 

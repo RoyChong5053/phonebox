@@ -45,6 +45,13 @@ dotnet publish agent/PhoneBox.Agent/PhoneBox.Agent.csproj -c Release -f net10.0 
     --self-contained true -p:PublishSingleFile=true -o "$out/agent" \
     --nologo -v q --disable-build-servers
 
+# Optional setuid helper that reads the root-only CPU package power (RAPL), the same way btop does. Built next to
+# the agent (it can't be a nested file in the single-binary app, and it must be setuid-root to read energy_uj).
+# `cc` is common; if it is missing the agent simply omits watts, so this is best-effort.
+if command -v cc >/dev/null 2>&1; then
+    cc -O2 -o "$out/agent/phonebox-cpu-power" "$root/agent/PhoneBox.Agent/CpuPower.c" && chmod 0755 "$out/agent/phonebox-cpu-power"
+fi
+
 echo "built: $out/PhoneBox-$version-selfhost.apk"
 echo "built: $out/agent/PhoneBoxAgent"
 
@@ -57,6 +64,13 @@ if $install_agent; then
         echo "previous agent kept at $backup"
     fi
     cp -a "$out/agent" "$app"
+    if [ -x "$app/phonebox-cpu-power" ]; then
+        if sudo chown root:root "$app/phonebox-cpu-power" 2>/dev/null && sudo chmod 4755 "$app/phonebox-cpu-power"; then
+            echo "cpu power helper setuid-rooted (package watts now available; enable \"showPower\" in Settings › CPU)"
+        else
+            echo "cpu power helper left un-setuid (needs sudo; watts unavailable until then)"
+        fi
+    fi
     systemctl --user start phonebox.service
     echo "agent installed and started"
 fi

@@ -16,6 +16,8 @@ public sealed class AgentConfig
     public PingConfig Ping { get; set; } = new();
     public NightConfig Night { get; set; } = new();
     public DisplayConfig Display { get; set; } = new();
+    /// <summary>PC CPU sensors on the Processor widget. The clock needs no permission; package power does.</summary>
+    public CpuConfig Cpu { get; set; } = new();
     public LanConfig Lan { get; set; } = new();
     public UpdateConfig Updates { get; set; } = new();
     public ClaudeConfig Claude { get; set; } = new();
@@ -96,6 +98,16 @@ public sealed class AgentConfig
     /// <summary>True when an enabled page (including enabled Smart Stack children) shows the quota cost overview card.</summary>
     public bool ShowQuotaOverview() => Widgets(enabledPagesOnly: true)
         .Any(w => w.Type is "codexbar" or "quotas" && w.Bool("showOverview") == true);
+}
+
+/// <summary>PC CPU sensors on the Processor widget. The running clock needs no permission; package power does.</summary>
+public sealed class CpuConfig
+{
+    /// <summary>Current clock in GHz (Linux cpufreq, macOS sysctl, Windows LibreHardwareMonitor). Off to hide it.</summary>
+    public bool ShowClock { get; set; } = true;
+    /// <summary>Package power in watts. Needs a privileged reader (the setuid helper, like btop) or a readable
+    /// power sensor; off by default so the product keeps its "no root" promise out of the box.</summary>
+    public bool ShowPower { get; set; }
 }
 
 public sealed class WeatherConfig

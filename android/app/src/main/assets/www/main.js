@@ -107,7 +107,7 @@ export let pushVersion = null;
 export const D = { state: null, quotas: null, work: null, procs: null, push: {}, weather: null, calendar: null, notes: store.get('notes', []) };
 
 export const HIST = 90;
-export const hist = { cpu: [], gpu: [], ram: [], vram: [], down: [], up: [], ping: [], gputemp: [], cputemp: [], hotspot: [], gpupower: [], gpuclock: [] };
+export const hist = { cpu: [], gpu: [], ram: [], vram: [], down: [], up: [], ping: [], gputemp: [], cputemp: [], cpuclock: [], cpupower: [], hotspot: [], gpupower: [], gpuclock: [] };
 export const pushHist = (k, v) => { const a = hist[k]; a.push(v ?? 0); if (a.length > HIST) a.shift(); };
 
 // ---------------------------------------------------------------- helpers
@@ -487,7 +487,15 @@ export const netMax = () => Math.max(1, ...hist.down, ...hist.up) * 1.15;
 
 export const METRICS = {
   cpu: { label: 'CPU', name: 'Processor', color: '--cpu', unit: '%', max: () => 100, val: (s) => s.pc?.cpu,
-    sub: (s) => (s.pc?.cpuTemp != null ? `${Math.round(s.pc.cpuTemp)}°C` : shortCpu(s.pc?.cpuName)), title: (s) => s.pc?.cpuName },
+    // temp · clock · power, like the GPU's "65°C · 58 W"; a missing sensor is just skipped, name is the last fallback
+    sub: (s) => {
+      const pc = s.pc;
+      const parts = [];
+      if (pc.cpuTemp != null) parts.push(`${Math.round(pc.cpuTemp)}°C`);
+      if (pc.cpuClockGhz != null) parts.push(`${+pc.cpuClockGhz.toFixed(2)} GHz`);
+      if (pc.cpuPowerW != null) parts.push(`${Math.round(pc.cpuPowerW)} W`);
+      return parts.length ? parts.join(' · ') : shortCpu(pc.cpuName);
+    }, title: (s) => s.pc?.cpuName },
   gpu: { label: 'GPU', name: 'Graphics', color: '--gpu', unit: '%', max: () => 100, val: (s) => gpuOf(s)?.util,
     sub: (s) => {
       const g = gpuOf(s);
@@ -537,6 +545,10 @@ export const METRICS = {
     sub: (s) => { const g = gpuOf(s); return g?.memClock != null ? `Memory ${Math.round(g.memClock)} MHz` : g?.clock == null ? 'No clock data' : ''; } },
   cputemp: { label: 'CPU TEMP', name: 'CPU temperature', color: '#fb7185', unit: '°C', max: () => 100, hot: [75, 85], val: (s) => s.pc?.cpuTemp,
     sub: (s) => (s.pc?.cpuTemp == null ? 'needs LibreHardwareMonitor' : shortCpu(s.pc?.cpuName)) },
+  cpuclock: { label: 'CPU CLOCK', name: 'CPU clock', color: '--cpu', unit: 'MHz', max: () => Math.max(3000, ...hist.cpuclock, 1000) * 1.1,
+    val: (s) => (s.pc?.cpuClockGhz ?? 0) * 1000, sub: (s) => { const g = s.pc?.cpuClockGhz; return g != null ? `${Math.round(g * 1000)} MHz` : 'No clock data'; } },
+  cpupower: { label: 'CPU POWER', name: 'CPU power', color: '--cpu', unit: (s) => (s.pc?.cpuPowerW != null ? 'W' : null),
+    max: (s) => Math.max(100, ...hist.cpupower, 70), val: (s) => s.pc?.cpuPowerW, sub: (s) => (s.pc?.cpuPowerW != null ? `${Math.round(s.pc.cpuPowerW)} W` : 'No power data') },
 };
 
 export function metricText(m, s) {
@@ -2167,6 +2179,8 @@ export function applyState(s, replayGen = null) {
       pushHist('ping', s.ping?.ms);
       pushHist('gputemp', pc.gpu?.temp);
       pushHist('cputemp', pc.cpuTemp);
+      pushHist('cpuclock', pc.cpuClockGhz);
+      pushHist('cpupower', pc.cpuPowerW);
       pushHist('hotspot', pc.gpu?.hotSpot);
       pushHist('gpupower', pc.gpu?.power ?? pc.gpu?.powerPct);
       pushHist('gpuclock', pc.gpu?.clock);
