@@ -396,6 +396,15 @@ body.offline .offline-msg { display: flex; }
 .m-row span:last-child { color: #d5dce5; }
 .track { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
 .track i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--c, var(--cpu)); transition: width .6s ease; }
+/* The RAM bar: used, then the page cache the kernel could hand back, then whatever is left of the track is what is
+   genuinely free. The empty end is the point — it is the only part of the bar that is not a claim about the past. */
+.track.stack { display: flex; gap: 1px; background: rgba(255, 255, 255, .06); }
+.track.stack i { border-radius: 0; }
+.track.stack i:first-child { border-radius: 3px 0 0 3px; }
+.track.stack i:last-child { border-radius: 0 3px 3px 0; }
+.track.stack .seg-used { background: var(--c, var(--ram)); }
+.track.stack .seg-cache { background: #38bdf8; }
+.m-row .m-swap { color: var(--err); font-weight: 600; margin-left: 6px; }
 .disks { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; }
 
 /* ---------- disk I/O & temp folder ---------- */
@@ -414,6 +423,24 @@ body.offline .offline-msg { display: flex; }
 .s-head.io-head { justify-content: flex-start; }
 .s-head.io-head .s-name { margin-left: auto; }
 .io-peak { font-size: 10px; color: var(--muted); white-space: nowrap; margin: 0 0 0 8px; font-variant-numeric: tabular-nums; }
+/* The live read/write totals, in the two curve colours: the one line that still reads on a 2 × 2 tile. */
+.io-sum { display: flex; gap: 8px; margin-left: 8px; font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.io-sum b { font-weight: 600; }
+.io-body:empty { display: none; }
+/* A 2 × 2 tile is about 120 × 105 px: room for the curve and the totals, not the peak, the device list and four
+   rows of per-drive detail. Those come back as soon as the tile is big enough for them. */
+@container (max-height: 124px) {
+  .io-head .s-name, .io-peak, .io-row { display: none; }
+  .io-sum { margin-left: auto; }
+  .io-body { margin-top: 0; }
+  .io-chart { min-height: 26px; }
+}
+@container (max-width: 190px) {
+  .io-head .s-name, .io-peak, .io-row { display: none; }
+  .io-sum { margin-left: auto; }
+  .io-body { margin-top: 0; }
+  .io-chart { min-height: 26px; }
+}
 .tmp-meta { display: flex; gap: 10px; font-size: 11px; color: var(--muted); margin-top: 5px; }
 .tmp-top { flex: 1; min-height: 0; overflow: hidden; margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
 .tmp-e { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; }

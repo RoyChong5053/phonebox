@@ -21,10 +21,18 @@ public sealed record GpuInfo(string Name, double? Util, double? Temp, double? Po
 
 public sealed record DiskInfo(string Name, double UsedGb, double TotalGb);
 
+/// <summary>
+/// The memory the panel's RAM bar colours, in GB. Free, Cache and Available split the total apart so a machine that is
+/// mostly page cache does not look idle; SwapUsed travels on its own because swapped-out memory is neither free nor
+/// part of Used. null on a platform that cannot report the breakdown — the bar then shows Used over Total only.
+/// </summary>
+public sealed record MemBreak(double Free, double Cache, double Available, double SwapTotal, double SwapUsed);
+
 public sealed record PcSnapshot(double? Cpu, double? CpuTemp, string CpuName, double? CpuClockGhz, double? CpuPowerW,
     double RamUsedGb, double RamTotalGb,
     GpuInfo? Gpu, double NetDownBps, double NetUpBps, IReadOnlyList<DiskInfo> Disks, long UptimeSec,
-    IReadOnlyList<GpuInfo>? Gpus = null, IReadOnlyList<DiskIoInfo>? DiskIo = null, TmpInfo? Tmp = null);
+    IReadOnlyList<GpuInfo>? Gpus = null, IReadOnlyList<DiskIoInfo>? DiskIo = null, TmpInfo? Tmp = null,
+    MemBreak? Mem = null);
 
 /// <summary>Samples CPU, RAM, network, disk and GPU metrics once a second.</summary>
 public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStore? config = null) : BackgroundService
@@ -92,7 +100,8 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
                 UptimeSec: Environment.TickCount64 / 1000,
                 Gpus: gpus,
                 DiskIo: _diskIo,
-                Tmp: _tmp);
+                Tmp: _tmp,
+                Mem: MemoryBreak(Gb));
         }
     }
 
@@ -508,6 +517,13 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
         return (mem.ullTotalPhys - mem.ullAvailPhys, mem.ullTotalPhys);
     }
 
+    /// <summary>
+    /// GlobalMemoryStatusEx reports no page cache or swap split of its own, so Windows gets no breakdown and the
+    /// panel's RAM bar stays the plain used-over-total one. The numbers behind it (Resource Monitor's "in use",
+    /// "standby", "free") live in the kernel's pool and would need a privileged reader like the CPU power one.
+    /// </summary>
+    private static MemBreak? MemoryBreak(double gb) => null;
+
     [StructLayout(LayoutKind.Sequential)]
     private struct MEMORYSTATUSEX
     {
@@ -523,5 +539,10 @@ public sealed partial class SystemMonitor(ILogger<SystemMonitor> log, ConfigStor
 #else
     private static (long Idle, long Total) CpuTimes() => UnixSystem.CpuTimes();
     private static (double Used, double Total) Memory() => UnixSystem.Memory();
+
+    private static MemBreak? MemoryBreak(double gb) => UnixSystem.MemoryInfo() is { } m
+        ? new MemBreak(Math.Round(m.Free / gb, 1), Math.Round(m.Cache / gb, 1), Math.Round(m.Available / gb, 1),
+            Math.Round(m.SwapTotal / gb, 1), Math.Round(m.SwapUsed / gb, 1))
+        : null;
 #endif
 }

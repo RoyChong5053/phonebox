@@ -58,7 +58,9 @@ export const FALLBACK_PAGES = [{
 export const DEFAULT_CFG = {
   weather: { city: 'Tallinn', lat: 59.437, lon: 24.745, unit: 'celsius', model: '' },
   night: { enabled: true, start: '00:30', end: '07:30', brightness: 0.02 },
-  display: { showSeconds: true, idleReturnSec: 90, vibrate: true, finishToast: true, volumeKeys: true },
+  // idleReturnSec used to default to 90: the panel came home by itself half a minute after you looked away, which
+  // on a panel that is watched rather than glanced at only pulled pages away. It is now off unless a page asks for it.
+  display: { showSeconds: true, idleReturnSec: 0, vibrate: true, finishToast: true, volumeKeys: true },
   pages: FALLBACK_PAGES,
   shortcuts: [],
 };
@@ -1523,7 +1525,7 @@ export function requestBack(rule) {
 }
 
 /** Seconds of no touch after which this page goes home (0 = stay). */
-const idleLimit = () => pages[curPage]?.idleSec ?? dsp().idleReturnSec ?? 90;
+const idleLimit = () => pages[curPage]?.idleSec ?? dsp().idleReturnSec ?? 0;
 function idleDue() {
   if (pagePaused) return false;
   const idle = idleLimit();
@@ -2001,6 +2003,34 @@ export function applyBurnIn() {
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden) undim(); }); // woken on plug-in, back from another app
 
+// ---------------------------------------------------------------- page rotation
+// Settings › Pages › Rotate the pages. An OLED panel that shows one layout for hours wears those pixels out faster
+// than the rest, so the panel moves to the next page by itself. It joins the same queue as a rule but at a priority
+// below every rule, so a rule that is holding a page wins and the countdown, the touch grace and the minimum dwell
+// all still apply — rotation never rips a page away from you or from an automation.
+const rotateOrder = () => {
+  const wanted = String(dsp().pageRotatePages || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const ids = wanted.length ? wanted : pages.map((p) => p.id).filter(Boolean);
+  return [...new Set(ids.map((id) => pages.findIndex((p) => p.id === id)).filter((i) => i >= 0))];
+};
+
+function rotateDue() {
+  const sec = dsp().pageRotateSec ?? 0;
+  if (!(sec > 0) || PREVIEW) return false;
+  if (pagePaused || nightOn || sheet || !$('overview').hidden) return false;
+  if (ruleHold || navQueue.length) return false; // a rule owns the panel right now
+  return rotateOrder().length > 1 && Date.now() - Math.max(lastTouch, lastUserTouch, lastNav) >= sec * 1000;
+}
+
+function rotateTick() {
+  if (!rotateDue()) return;
+  const order = rotateOrder();
+  const at = order.indexOf(curPage);
+  const next = order[(at + 1) % order.length];
+  navQueue.push({ kind: 'goto', name: t('panel.rotate'), page: next, priority: -2, at: Date.now() });
+  pump();
+}
+
 export function tick() {
   if (lastHour12 !== null && hour12() !== lastHour12) { buildLayout(); renderRulesBtn(); }
   const now = new Date();
@@ -2013,6 +2043,7 @@ export function tick() {
     if (curPage === homeIndex()) { closeSheet(); closeOverview(); lastNav = Date.now(); } // only a sheet to close
     else { navQueue.push({ kind: 'home', at: Date.now(), priority: -1 }); pump(); }
   }
+  rotateTick();
   applyBurnIn();
   document.body.classList.toggle('controls-top', cfg.display?.controlsTop === true);
   if (!nightOn) emit('tick');

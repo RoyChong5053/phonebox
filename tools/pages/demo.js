@@ -182,12 +182,18 @@
   }
   function state(since) {
     const [title, artist, album, dur] = TRACKS[player.track];
+    // The RAM figure every tile shows, and the breakdown the RAM bar colours: they have to come from one number or
+    // the bar and the text disagree.
+    const ramUsed = wave(120, 21, 24);
     return {
       update: null, ts: now(), host: 'DESK-PC', cfgVersion: cfgVersion(), pushVersion, evSeq: seq, rules: ['music'], rulesPaused: rulesPaused > now() ? rulesPaused : null,
       events: since == null ? [] : events.filter((e) => e.seq > since),
       pc: {
         cpu: Math.max(1, wave(37, 8, 46, 0, 6)), cpuName: 'AMD Ryzen 9 7950X 16-Core Processor', cpuTemp: wave(60, 52, 68),
-        ramUsedGb: wave(120, 21, 24), ramTotalGb: 64, netDownBps: Math.max(0, wave(23, 0.2e6, 9e6, 0, 1e6)), netUpBps: Math.max(0, wave(17, 40e3, 600e3, 1, 50e3)),
+        ramUsedGb: ramUsed, ramTotalGb: 64, netDownBps: Math.max(0, wave(23, 0.2e6, 9e6, 0, 1e6)), netUpBps: Math.max(0, wave(17, 40e3, 600e3, 1, 50e3)),
+        // What is genuinely free, the page cache the kernel could hand back, what a new program could still get, and
+        // swap. The agent sends this on Linux and macOS; Windows sends none and the bar falls back to a single colour.
+        mem: { free: 3.4, cache: 64 - ramUsed - 3.4, available: 44.2, swapTotal: 16, swapUsed: 2.3 },
         uptimeSec: 3 * 86400 + 5 * 3600 + Math.floor((now() - START) / 1000),
         disks: [{ name: 'C:', usedGb: 612, totalGb: 1000 }, { name: 'D:', usedGb: 1450, totalGb: 2000 }, { name: 'E:', usedGb: 310, totalGb: 4000 }],
         diskIo: [

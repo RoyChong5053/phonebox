@@ -160,8 +160,10 @@ public sealed class DisplayConfig
     /// <summary>false ("14:05", default), true ("2:05 PM") or "auto" (follow the phone).</summary>
     [JsonConverter(typeof(Hour12JsonConverter))]
     public string Hour12 { get; set; } = "false";
-    /// <summary>Return to the first page after this many idle seconds; 0 = never.</summary>
-    public int IdleReturnSec { get; set; } = 90;
+    /// <summary>Return to the home page after this many idle seconds; 0 = never, which is the default. The panel
+    /// used to come home after 90 s; on a panel that is watched rather than glanced at that only pulled pages away,
+    /// so it is now a spare the owner turns on per page (page editor › Back home after).</summary>
+    public int IdleReturnSec { get; set; }
     /// <summary>Vibrate when a session finishes or needs input.</summary>
     public bool Vibrate { get; set; } = true;
     /// <summary>Show a message when a session finishes. The "needs input" message always shows.</summary>
@@ -215,6 +217,11 @@ public sealed class DisplayConfig
     public int MinDwellSec { get; set; } = 15;
     /// <summary>A rule keeps its page at most this many minutes, then the idle return may take over; 0 = as long as the rule lasts.</summary>
     public int HoldMaxMin { get; set; } = 30;
+    /// <summary>Change the page by itself every this many seconds — an OLED screen that shows one layout for hours
+    /// wears it out unevenly. 0 (the default) = never; see PageRotatePages for which pages it visits.</summary>
+    public int PageRotateSec { get; set; }
+    /// <summary>The pages the rotation visits, by id ("clock,compute-units"); empty = every page that is shown.</summary>
+    public string? PageRotatePages { get; set; }
 }
 
 public sealed class LanConfig
@@ -577,6 +584,8 @@ public sealed partial class ConfigStore(string path)
         c.Display.TouchGraceSec = Math.Clamp(c.Display.TouchGraceSec, 0, 600);
         c.Display.MinDwellSec = Math.Clamp(c.Display.MinDwellSec, 0, 600);
         c.Display.HoldMaxMin = Math.Clamp(c.Display.HoldMaxMin, 0, 1440);
+        c.Display.PageRotateSec = Math.Clamp(c.Display.PageRotateSec, 0, 86400);
+        c.Display.PageRotatePages = c.Display.PageRotatePages?.Trim() ?? "";
         c.Lan ??= new();
         c.Updates ??= new();
         c.Ping ??= new();

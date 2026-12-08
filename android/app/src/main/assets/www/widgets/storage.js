@@ -1,4 +1,4 @@
-import { API, PANEL_HEADERS, chart, color, cssVar, D, fmtMem, h, HIST, rateStr, t, toast } from '../main.js';
+import { API, PANEL_HEADERS, chart, cssVar, D, fmtMem, h, HIST, rateStr, t, toast } from '../main.js';
 import { W } from '../registry.js';
 
 // Computer widgets that watch storage: the SSD throughput and the temp folder.
@@ -7,22 +7,30 @@ import { W } from '../registry.js';
 const push = (a, v) => { a.push(v || 0); if (a.length > HIST) a.shift(); };
 
 // ---------------------------------------------------------------- disk I/O
+// Read and write get colours that are nothing like each other (a cool blue and a warm amber) and are never read from
+// the theme: --net is #f59e0b, the same amber the write curve used, so the two lines used to be indistinguishable.
+const IO_READ = '#38bdf8', IO_WRITE = '#f59e0b';
+
 W.diskiostat = {
   needs: ['state'],
   create(box, { o }) {
     const filter = String(o.device || '').trim().toLowerCase();
-    const head = h('div', 's-head io-head', h('span', 's-label', o.title || t('w.diskIo')), h('span', 'io-peak', ''), h('span', 's-name', ''));
+    const rNow = h('b', 'io-r'), wNow = h('b', 'io-w');
+    const sum = h('span', 'io-sum', rNow, wNow);
+    const peak = h('span', 'io-peak', '');
+    const head = h('div', 's-head io-head', h('span', 's-label', o.title || t('w.diskIo')), sum, peak, h('span', 's-name', ''));
     const body = h('div', 'io-body');
     const canvas = h('canvas', 'io-chart');
     box.append(head, body, canvas);
     box.style.setProperty('--c', cssVar('--net'));
     const read = [], write = [];
     let lastKey = '';
-    const peak = head.querySelector('.io-peak');
+    rNow.style.color = IO_READ;
+    wNow.style.color = IO_WRITE;
 
     const row = (d) => h('div', 'io-row',
       h('span', 'io-name', d.name),
-      h('span', 'io-rate', h('b', null, 'R '), rateStr(d.readBps).join(' '), h('b', null, ' · W '), rateStr(d.writeBps).join(' ')),
+      h('span', 'io-rate', h('b', null, 'R '), rateStr(d.readBps), h('b', null, ' · W '), rateStr(d.writeBps)),
       h('span', 'io-meta', h('span', 'io-track', h('i')), h('em', null, Math.round(d.busyPct) + '%')));
 
     return {
@@ -43,13 +51,17 @@ W.diskiostat = {
         if (key === lastKey) return;
         lastKey = key;
 
+        // The one line that survives a 2 × 2 tile: what the drives are doing right now, in the two curve colours.
+        rNow.textContent = 'R ' + rateStr(rb);
+        wNow.textContent = 'W ' + rateStr(wb);
+
         const max = Math.max(1, ...read, ...write);
         chart(canvas, [
-          { data: read, color: color('--net'), max },
-          { data: write, color: color('#f59e0b'), max },
+          { data: read, color: IO_READ, max },
+          { data: write, color: IO_WRITE, max },
         ], { grid: true });
         // peak throughput seen in the current window: how close the drive gets to its rated speed.
-        peak.textContent = 'R ' + rateStr(Math.max(...read)).join(' ') + ' · W ' + rateStr(Math.max(...write)).join(' ');
+        peak.textContent = 'R ' + rateStr(Math.max(...read)) + ' · W ' + rateStr(Math.max(...write));
         body.replaceChildren(...list.slice(0, 4).map((d) => {
           const e = row(d);
           const track = e.querySelector('.io-meta i');

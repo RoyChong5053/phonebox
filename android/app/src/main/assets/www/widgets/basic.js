@@ -399,13 +399,58 @@ W.meters = {
       if (c) e.style.setProperty('--c', c);
       return e;
     };
+    // The RAM row is the one row whose single number misleads: "used" is MemTotal - MemAvailable, so a machine that
+    // is mostly page cache looks idle and a machine near out-of-memory looks fine right up until it swaps. The bar
+    // splits the total into what applications hold, what the kernel is caching and could hand back at once, and what
+    // is genuinely free (the empty end of the track). Swap is a number beside it, not a slice of the bar: memory the
+    // kernel pushed out is neither free nor part of "used", and a red figure is the one thing worth seeing at a glance.
+    const ramMeter = (pc) => {
+      const total = pc.ramTotalGb || 0, used = pc.ramUsedGb || 0;
+      const mem = pc.mem;
+      const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
+      const swap = mem && mem.swapTotal > 0 ? mem.swapUsed : null;
+      const e = h('div', 'meter');
+      const val = h('span', null, `${r1(used)}/${Math.round(total)} GB`);
+      if (swap != null && swap > 0) val.append(h('b', 'm-swap', ` +${r1(swap)} GB`));
+      e.append(h('div', 'm-row', h('span', null, 'RAM'), val));
+      if (!mem || total <= 0) {
+        // No breakdown (Windows, macOS, an older agent): the plain bar, unchanged.
+        const track = h('div', 'track', h('i'));
+        track.firstChild.style.width = pct + '%';
+        e.append(track);
+        return e;
+      }
+      // The cache slice is whatever is left of the total once "used" and "free" are taken out, so the three segments
+      // always add back up to the bar. MemFree alone can be a thin sliver while MemAvailable is most of the machine;
+      // the hover text carries both so neither reading is lost.
+      const free = Math.max(0, Math.min(mem.free ?? 0, total));
+      const cache = Math.max(0, Math.min(total - used - free, total - used));
+      const parts = [
+        ['seg-used', used, `Used ${r1(used)} GB — applications and the kernel`],
+        ['seg-cache', cache, `Cache ${r1(cache)} GB (buffers + cached + reclaimable) — the kernel can hand this back`],
+      ];
+      const track = h('div', 'track stack',
+        ...parts.filter(([, gb]) => gb > 0).map(([cls, gb, tip]) => {
+          const i = h('i', cls);
+          i.style.width = (gb / total) * 100 + '%';
+          i.title = tip;
+          return i;
+        }));
+      track.title = [
+        `Used ${r1(used)} / ${r1(total)} GB`,
+        `Cache ${r1(cache)} GB · free ${r1(free)} GB · available ${r1(mem.available ?? 0)} GB`,
+        swap ? `Swap ${r1(swap)} / ${r1(mem.swapTotal)} GB` : 'No swap',
+      ].join('\n');
+      e.append(track);
+      return e;
+    };
     return {
       update() {
         const pc = D.state?.pc;
         if (!pc) return;
         const s = pc.uptimeSec, d = Math.floor(s / 86400), hr = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
         up.textContent = 'Up ' + (d ? `${d} d ${hr} h` : hr ? `${hr} h ${m} min` : `${m} min`);
-        const rows = [meter('RAM', `${r1(pc.ramUsedGb)} / ${Math.round(pc.ramTotalGb)} GB`, (pc.ramUsedGb / pc.ramTotalGb) * 100)];
+        const rows = [ramMeter(pc)];
         // one row per GPU (the integrated one counts its shared memory); named once there is more than one
         const gpus = gpusOf(D.state);
         for (const g of gpus) {

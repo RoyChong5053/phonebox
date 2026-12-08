@@ -25,12 +25,38 @@ public static partial class UnixSystem
     private static (double Used, double Total) _mem;
     private static long _memAt;
 
+    /// <summary>
+    /// One read of /proc/meminfo, in bytes. Used and Total are the figure the RAM widget has always shown; Free, Cache
+    /// and Available are what its coloured bar splits that number into, and the swap pair travels apart because memory
+    /// the kernel has pushed out to swap is not free even though it is not in Used either.
+    /// </summary>
+    /// <param name="Used">MemTotal - MemAvailable: what applications and the kernel hold.</param>
+    /// <param name="Total">MemTotal.</param>
+    /// <param name="Free">MemFree — memory no one is using at all.</param>
+    /// <param name="Cache">Buffers + Cached + SReclaimable — page cache the kernel can hand back at once.</param>
+    /// <param name="Available">MemAvailable — what a new program could get without swapping anything out.</param>
+    /// <param name="SwapTotal">SwapTotal; 0 when the machine has no swap.</param>
+    /// <param name="SwapUsed">SwapTotal - SwapFree.</param>
+    public sealed record MemInfo(double Used, double Total, double Free, double Cache, double Available, double SwapTotal, double SwapUsed);
+
     /// <summary>(used, total) memory in bytes.</summary>
     public static (double Used, double Total) Memory()
     {
+        var m = MemoryInfo();
+        return m is null ? (0, 0) : (m.Used, m.Total);
+    }
+
+    /// <summary>
+    /// The breakdown behind the panel's RAM bar. Linux reads /proc/meminfo once per call. macOS keeps its vm_stat
+    /// estimate (cached for 5 s, because vm_stat is slow) and reports no breakdown — its Free, Cache and Available
+    /// stay 0 and the panel falls back to the plain used/total bar. Windows is not here; see SystemMonitor.
+    /// </summary>
+    public static MemInfo? MemoryInfo()
+    {
         if (OperatingSystem.IsMacOS())
         {
-            if (Environment.TickCount64 - _memAt < 5000 && _mem.Total > 0) return _mem;
+            if (Environment.TickCount64 - _memAt < 5000 && _mem.Total > 0)
+                return new MemInfo(_mem.Used, _mem.Total, 0, 0, 0, 0, 0);
             _memAt = Environment.TickCount64;
             var total = double.TryParse(Sh.Run("sysctl", "-n", "hw.memsize")?.Trim(), out var t) ? t : 0;
             var vm = Sh.Run("vm_stat") ?? "";
@@ -39,12 +65,40 @@ public static partial class UnixSystem
             var anon = Pages("Anonymous pages");
             var app = anon > 0 ? Math.Max(0, anon - Pages("Pages purgeable")) : Pages("Pages active");
             var used = (app + Pages("Pages wired down") + Pages("Pages occupied by compressor")) * page;
-            return _mem = (used, total);
+            _mem = (used, total);
+            return new MemInfo(used, total, 0, 0, 0, 0, 0);
         }
-        long Kb(string key) => File.ReadLines("/proc/meminfo").Where(l => l.StartsWith(key + ":"))
-            .Select(l => long.Parse(l.Split(' ', StringSplitOptions.RemoveEmptyEntries)[1])).FirstOrDefault() * 1024;
-        var tot = Kb("MemTotal");
-        return (tot - Kb("MemAvailable"), tot);
+        if (!OperatingSystem.IsLinux()) return null;
+        return ParseMemInfo(File.ReadAllText("/proc/meminfo"));
+    }
+
+    /// <summary>
+    /// The arithmetic of <see cref="MemoryInfo"/> over the raw /proc/meminfo text. The kernel's figures are kB; the
+    /// record comes back in bytes. Split out so a test can feed it a sample file instead of the running machine's.
+    /// </summary>
+    internal static MemInfo? ParseMemInfo(string text)
+    {
+        var kb = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var line in text.Split('\n'))
+        {
+            var c = line.IndexOf(':');
+            if (c <= 0) continue;
+            // "MemTotal:       28401972 kB" — the value is the first token after the colon, however many spaces the
+            // kernel pads the key with, and the line may still carry its \r.
+            var value = line[(c + 1)..].TrimStart();
+            var sp = value.IndexOf(' ');
+            if (sp >= 0) value = value[..sp];
+            if (long.TryParse(value, out var v)) kb[line[..c].Trim()] = v;
+        }
+        if (!kb.TryGetValue("MemTotal", out var tot) || tot <= 0) return null;
+        kb.TryGetValue("MemFree", out var free);
+        kb.TryGetValue("MemAvailable", out var avail);
+        var cache = kb.GetValueOrDefault("Buffers") + kb.GetValueOrDefault("Cached") + kb.GetValueOrDefault("SReclaimable");
+        var swapTotal = kb.GetValueOrDefault("SwapTotal");
+        // The kernel writes kB; the record is bytes, like the macOS path and the caller that divides by 1e9.
+        const long Kb = 1024;
+        return new MemInfo((tot - avail) * Kb, tot * Kb, free * Kb, cache * Kb, avail * Kb, swapTotal * Kb,
+            (swapTotal - kb.GetValueOrDefault("SwapFree")) * Kb);
     }
 
     public static string CpuName()

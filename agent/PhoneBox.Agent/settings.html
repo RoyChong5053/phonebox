@@ -429,6 +429,12 @@ nav a.on::before { color: var(--accent); }
 #peHead .card > .row + .row .btn.sm { border-color: transparent; background: transparent; color: var(--muted); }
 #peHead .card > .row + .row .btn.sm:hover:not(:disabled) { color: var(--text); background: var(--panel-2); border-color: var(--line); }
 #peHead .card > .row + .row .btn.sm.danger { color: var(--danger); }
+/* The page's role. It sits where the old "Make home" button was and lights up once a page holds one, so the row of
+   buttons still reads as "what is this page for" at a glance. */
+#peHead .role-sel { min-height: 32px; padding: 4px 8px; font-size: 12.5px; border-radius: 7px; border-color: transparent; background: transparent; color: var(--muted); }
+#peHead .role-sel:hover:not(:disabled) { color: var(--text); background: var(--panel-2); border-color: var(--line); }
+#peHead .role-sel.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 650; }
+#peHead .role-sel:disabled { opacity: .5; cursor: not-allowed; }
 #peHead .card > .row + .row .btn.sm.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
 #peHead .card > .row + .row .btn.sm:has(.ico.m) { border-color: var(--line); color: var(--text); }
 
@@ -489,8 +495,8 @@ nav a.on::before { color: var(--accent); }
     <section id="pages" class="on">
       <h2 data-i18n="s.nav.pages">Pages</h2>
       <p class="lead" data-i18n="s.pages.lead">Each page is a 12 × 6 grid of widgets. Pick a page on the left, arrange its widgets on the phone below and set their options.
-        Drag pages to reorder them; the first one is the home page the panel returns to when idle. On the phone, swipe, use the volume keys,
-        or tap the dots (or long-press a page) for an overview of all pages.</p>
+        Drag pages to reorder them. On the phone, swipe, use the volume keys,
+        or tap the dots (or long-press a page) for an overview of all pages. A page's role — home, offline or online — is the dropdown on its own row.</p>
       <div class="pages-layout">
         <div id="pageTabs"></div>
         <div id="pageEditor">
@@ -504,6 +510,18 @@ nav a.on::before { color: var(--accent); }
           </div>
           <div id="peRest"></div>
         </div>
+      </div>
+      <div class="card">
+        <h3 data-i18n="s.pages.rotateTitle">Rotate the pages</h3>
+        <p class="hint" style="margin:0 0 12px" data-i18n="s.pages.rotateLead">An OLED screen that shows one layout for hours wears those pixels out faster than the rest.
+          Turn this on and the panel moves to the next page by itself. It waits while you are using it, and a rule that
+          is holding a page wins over the rotation.</p>
+        <div class="field" style="max-width:420px">
+          <label data-i18n="s.pages.rotateEvery">Change the page by itself every (seconds, 0 = never)</label>
+          <input type="number" min="0" max="86400" step="5" data-bind="display.pageRotateSec" data-type="int">
+          <span class="hint" data-i18n="s.pages.rotateEveryHint">300 s is a comfortable fifth-of-an-hour; the countdown and the touch grace from General › Page switching still apply.</span>
+        </div>
+        <div id="rotatePages"></div>
       </div>
     </section>
 
@@ -1255,8 +1273,36 @@ function fitPages(pages) {
   return list;
 }
 
+// Which pages the rotation visits, stored as the comma list the panel reads. Empty means "every page that is shown",
+// so a page added later joins the rotation without having to come back here and tick a box.
+function renderRotatePages() {
+  const box = $('rotatePages');
+  if (!box) return;
+  const picked = String(cfg.display.pageRotatePages || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const shown = cfg.pages.filter((p) => p.enabled !== false && p.id);
+  if (shown.length < 2) {
+    box.replaceChildren(h('p', { class: 'hint', style: { margin: '10px 0 0' } }, t('s.js.rotateNeedTwo')));
+    return;
+  }
+  box.replaceChildren(
+    h('p', { class: 'hint', style: { margin: '10px 0 6px' } },
+      picked.length ? t('s.js.rotatePagesHint') : t('s.js.rotateAllPages')),
+    h('div', { class: 'row', style: { gap: '14px', flexWrap: 'wrap' } },
+      ...shown.map((p) => h('label', { class: 'check' }, h('input', {
+        type: 'checkbox', checked: picked.includes(p.id),
+        onchange: (e) => {
+          const now = new Set(picked);
+          if (e.target.checked) now.add(p.id); else now.delete(p.id);
+          cfg.display.pageRotatePages = [...now].join(',');
+          changed();
+          renderRotatePages();
+        },
+      }), h('span', {}, `${p.icon || ''} ${p.title}`.trim())))));
+}
+
 function renderPages() {
   if (selPage >= cfg.pages.length) selPage = Math.max(0, cfg.pages.length - 1);
+  renderRotatePages();
   const list = $('pageTabs');
   list.replaceChildren(...cfg.pages.map((p, i) => {
     const row = h('div', { class: 'ptab' + (i === selPage ? ' on' : '') + (p.enabled === false ? ' off' : ''), draggable: 'true', 'data-i': i,
@@ -1273,7 +1319,28 @@ function renderPages() {
 }
 
 const fmtIdle = (s) => (!s ? t('s.js.never') : s < 60 ? `${s} s` : s % 60 ? `${Math.round(s / 6) / 10} ${t('s.js.min')}` : `${s / 60} ${t('s.js.min')}`);
-const isHome = (p) => (cfg.display.homePage ? cfg.display.homePage === p.id : cfg.pages.find((x) => x.enabled !== false) === p);
+// What a page is for. One page holds one role: picking a role here takes it off whichever page had it, so the three
+// settings can never point at the same page by accident and the dropdown always shows the truth.
+const ROLES = [['homePage', 's.js.roleHome'], ['offlinePage', 's.js.roleOffline'], ['onlinePage', 's.js.roleOnline']];
+// With no home page saved the panel treats the first page that is shown as home, so the dropdown says so rather than
+// offering "no special role" for the page that is in fact the home page.
+const roleOf = (p) => ROLES.find(([k]) => cfg.display[k] === p.id)?.[0]
+  || (!cfg.display.homePage && cfg.pages.find((x) => x.enabled !== false) === p ? 'homePage' : '');
+function roleSelect(p) {
+  const cur = roleOf(p);
+  const sel = h('select', {
+    class: 'role-sel' + (cur ? ' on' : ''), title: t('s.js.roleHint'), 'aria-label': t('s.js.role'),
+    onchange: (e) => {
+      if (!p.id) { toast(t('s.js.saveFirstForId'), true); e.target.value = cur; return; }
+      for (const [k] of ROLES) if (cfg.display[k] === p.id) cfg.display[k] = null;
+      if (e.target.value) cfg.display[e.target.value] = p.id;
+      renderPageEditor(); changed();
+    },
+  }, h('option', { value: '' }, t('s.js.roleNone')),
+    ...ROLES.map(([k, label]) => h('option', { value: k }, t(label))));
+  sel.value = cur;
+  return sel;
+}
 function fillHomeSelect() {
   const sel = $('homePageSel');
   if (!sel) return;
@@ -1315,12 +1382,10 @@ function renderPageEditor() {
         h('button', { class: 'btn sm', title: t('s.js.exportPageHint'), onclick: () => exportPages([p], 'phonebox-page-' + (p.id || 'page')) }, t('s.js.exportPage')),
         h('button', { class: 'btn sm', onclick: () => { p.widgets = []; selWidget = -1; renderPageEditor(); changed(); } }, t('s.js.clear')),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'btn sm' + (isHome(p) ? ' on' : ''), title: t('s.js.homePageHint'),
-          onclick: () => { if (!p.id) { toast(t('s.js.saveFirstForId'), true); return; } cfg.display.homePage = p.id; renderPageEditor(); changed(); } },
-          icon('home', 'm'), isHome(p) ? t('s.js.homePage') : t('s.js.makeHome')),
+        roleSelect(p),
         h('label', { class: 'hint', title: t('s.js.backHomeAfterHint') }, t('s.js.backHomeAfter'),
           h('select', { onchange: (e) => { p.idleSec = e.target.value === '' ? null : +e.target.value; changed(); } },
-            ...[['', `default (${fmtIdle(cfg.display.idleReturnSec ?? 90)})`], ['0', 'never'], ['30', '30 s'], ['60', '1 min'], ['120', '2 min'], ['300', '5 min'], ['900', '15 min'], ['3600', '1 hour']]
+            ...[['', `default (${fmtIdle(cfg.display.idleReturnSec ?? 0)})`], ['0', 'never'], ['30', '30 s'], ['60', '1 min'], ['120', '2 min'], ['300', '5 min'], ['900', '15 min'], ['3600', '1 hour']]
               .map(([v, l]) => h('option', { value: v, selected: String(p.idleSec ?? '') === v }, l)))),
         h('button', { class: 'btn sm danger', disabled: cfg.pages.length === 1, onclick: () => {
           if (!confirm(t('s.js.deletePageConfirm', { title: p.title }))) return;
@@ -1860,11 +1925,11 @@ function optionField(w, o, onValChange) {
           const saved = picked();
           const items = [...nodes];
           saved.forEach((id) => { if (!items.some((x) => x.id === id)) items.push({ id, name: id, online: false }); });
-          if (!items.length) { box.replaceChildren(h('div', { class: 'hint' }, '— no data yet —')); return; }
+          if (!items.length) { box.replaceChildren(h('div', { class: 'hint' }, t('s.js.computeNoData'))); return; }
           box.replaceChildren(...items.map((n) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: saved.includes(n.id), onchange: (e) => {
             set(o.key, e.target.checked ? [...saved, n.id] : saved.filter((id) => id !== n.id));
           } }), `${n.online ? '' : '· '}${n.name || n.id}`)));
-        }).catch(() => { box.replaceChildren(h('div', { class: 'hint' }, '— unreachable —')); });
+        }).catch(() => { box.replaceChildren(h('div', { class: 'hint' }, t('s.js.computeUnreachable'))); });
       };
       refresh();
       return field(box, h('button', { class: 'btn sm', style: { alignSelf: 'center' }, onclick: refresh }, t('s.js.refresh')));
