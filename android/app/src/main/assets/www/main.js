@@ -7,6 +7,7 @@ import { cached } from './widgets/helpers.js';
 import './widgets/basic.js';
 import './widgets/stack.js';
 import './widgets/time.js';
+import './widgets/ledclock.js';
 import './widgets/pc.js';
 import './widgets/storage.js';
 import './widgets/compute.js';
