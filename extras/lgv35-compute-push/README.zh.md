@@ -30,6 +30,8 @@ PhoneBox agent（电脑） --/api/push--> <compute> widget
 - Termux 里已装：`openssh`、`python`、`ping`
 - Android 节点（含本机）要能执行 `termux-battery-status`（Termux:API）
 - 本机到各节点的 SSH 免密：`~/.ssh/id_compute` 已加到各节点 `authorized_keys`
+- **本机**节点的 CPU：采集机自己的 sshd 要在运行，且 `~/.ssh/id_compute.pub` 要加进它自己的
+  `~/.ssh/authorized_keys` —— 沙箱里读不到 `/proc/stat`，采集器会改走 loopback 经自己的 sshd 探测本机（见「已知限制」）
 
 ## 首次部署
 
@@ -103,7 +105,7 @@ adb shell chmod 0755 /data/adb/modules/<模块名>/service.d/phonebox-compute
 |---|---|
 | `id` / `name` | widget 里显示的名字 |
 | `host` / `user` / `port` | SSH 地址 |
-| `kind` | `linux`（走 `/proc/stat` 算 CPU）或 `android`（只有内存/电池/温度） |
+| `kind` | `linux`（走 `/proc/stat` 算 CPU）或 `android`（内存/电池/温度，CPU 可读时也有） |
 | `local: true` | 本机，不走 SSH |
 | `enabled: false` | 保留配置但不采集 |
 | `ping` | 延迟探测地址，默认用 `host` |
@@ -143,9 +145,12 @@ loginctl enable-linger "$USER"
 
 ## 已知限制
 
-- **Android 节点可采集 CPU**：`/proc/stat` 可读的节点直接读取负载；当 `/proc/stat` 被拒、toybox `top` 恒报假的
-  `800%idle`（市售 `u0_a…` 设备）时，`cpu` 改为取最后一次 `top` 采样里各进程的 `%CPU` 列求和——即使 `top` 的聚合行
-  不准，逐进程求和仍准确。真正无法上报 CPU 的节点仍发 `null`（widget 显示 `—`）。PC 节点不受影响。
+- **Android 节点只有在「视野完整」时才采 CPU**：`/proc/stat` 可读的节点直接读取负载。`/proc/stat` 被拒时
+  （Android 12+ 的 Termux 应用沙箱），`top` 只能看到应用自己的 ~20 个进程——对这种残缺视野求和会得到假的
+  个位数百分比，因此直接拒绝，`cpu` 保持 `null`。**本机**节点改为经 loopback 走自己的 sshd
+  （`u0_a…@127.0.0.1:8022`）探测：那个会话在沙箱之外，报的是真实系统负载——前提是采集器的钥匙在自己的
+  `authorized_keys` 里且 sshd 在运行（Magisk service / SvcHub 一类的 sshd 都符合）。远程 Android 节点如果
+  sshd 也在沙箱里，就只能报 `cpu: null`，除非 root 或让 sshd 跑在沙箱外。PC 节点不受影响。
 - GT20 的温度传感器不可读，`temp` 为 `null`。
 - GPU 只支持 `nvidia-smi`（LOQ 的 RTX 4060），AMD/Intel 不采集。
 - 电脑关机或手机插充电器但没开 Wi-Fi 模式时，上报会失败并**退避重试**（间隔逐渐加大，最高 60s），

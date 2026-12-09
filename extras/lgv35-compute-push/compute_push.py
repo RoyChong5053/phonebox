@@ -14,8 +14,12 @@ Linux nodes are sampled over SSH with a single command per node: two /proc/stat 
 0.7 s apart for the CPU percentage, then memory, battery, thermal/hwmon sensors and
 nvidia-smi. Android/Termux nodes report the same set: CPU comes from two /proc/stat
 reads when the kernel lets us in, otherwise from summing `top`'s per-process %CPU
-column across cores — the top aggregate header reports a constant "800%idle" on many
-builds and is therefore not trusted. A field the machine cannot report is null.
+column — the top aggregate header reports a constant "800%idle" on many builds and is
+therefore not trusted, and a sandboxed shell (the Termux app on Android 12+) sees only
+its own ~20 processes, so such truncated listings are refused instead of summed into
+a bogus few percent. The local node, when the sandbox hides /proc/stat, probes the
+phone through its own sshd over loopback, which runs outside the sandbox.
+A field the machine cannot report is null.
 
 Usage:
     python3 compute_push.py --once --dry-run     # print the payload, push nothing
@@ -27,6 +31,7 @@ Only the Python standard library is used; it works in Termux without pip.
 
 import argparse
 import concurrent.futures
+import getpass
 import json
 import os
 import re
@@ -182,7 +187,9 @@ def cpu_from_top(out):
     The aggregate header line is unreliable on many Android builds (it reports ~100%
     idle even under load), so we sum the per-process %CPU column of the LAST sample
     instead. Returns 0..100 (a value past a core's speed is possible on multi-core),
-    or None when top gave us nothing we could read.
+    or None when top gave us nothing we could read — including sandboxed listings,
+    which would otherwise sum the app's own handful of processes into a bogus few
+    percent (see the process-count guard below).
     """
     blocks, cur = [], []
     for ln in out.splitlines():
@@ -193,6 +200,14 @@ def cpu_from_top(out):
             cur.append(ln)
     if cur:
         blocks.append(cur)
+    if not blocks:
+        return None
+    # A sandboxed view (app-domain shell on Android 12+) lists only the app's own
+    # dozen-ish processes and denies /proc/stat; summing it reports a bogus few
+    # percent. A real Android system shows 80+ process rows, so anything far below
+    # that is a hidden view, not a measurement.
+    if sum(1 for ln in blocks[-1] if ln.split() and ln.split()[0].isdigit()) < 60:
+        return None
     total = 0.0
     got = False
     for ln in blocks[-1]:
@@ -413,14 +428,38 @@ def probe_android(node):
     cpu = cpu_from_head(sec.get("HEAD", ""))
     return {
         "online": total is not None,
-        # Android may hide /proc/stat (then top's per-process sum is used); the load
-        # field is unused by the widget, `cpu` (0..100) is what gets displayed.
+        # Android may hide /proc/stat; the top sum that follows refuses sandboxed
+        # listings (too few processes to be the whole system), so `cpu` stays null
+        # there. The load field is unused by the widget, `cpu` (0..100) is displayed.
         "cpu": None if cpu is None else round(cpu, 1),
         "cores": cores, "load": None, "uptime": None,
         "ram_used": used, "ram_total": total,
         "bat": bat, "bat_state": state, "ac": ac,
         "temp": parse_temp(sec.get("TEMP", "")),
     }
+
+
+# This phone's own sshd (Termux openssh; when started through a Magisk service it
+# runs outside the app sandbox) is reachable over loopback. Its /proc/stat covers the
+# whole system and termux-battery-status works in a login shell, so it is the local
+# node's fallback when the sandbox hides /proc/stat. Port 8022 unless overridden.
+LOCAL_SSH_PORT = int(os.environ.get("PHONEBOX_LOCAL_SSH_PORT") or 8022)
+
+
+def probe_loopback():
+    """(cpu, bat, state, ac) for this phone via its own sshd over loopback;
+    None when sshd is unreachable or refuses the key."""
+    try:
+        out = ssh({"host": "127.0.0.1", "port": LOCAL_SSH_PORT, "user": getpass.getuser()},
+                  "echo ---HEAD; " + STAT_BLOCK + "; echo ---PWR; " + PWR_ANDROID, timeout=8)
+    except Exception:
+        return None
+    if not out:
+        return None
+    sec = split_sections(out)
+    cpu = cpu_pair(sec.get("HEAD", ""))
+    bat, state, ac = parse_battery(sec.get("PWR", ""))
+    return cpu, bat, state, ac
 
 
 def probe_local(node):
@@ -442,8 +481,17 @@ def probe_local(node):
         except OSError:
             pass
     cpu = cpu_stat_local()
-    if cpu is None:  # /proc/stat hidden here: fall back to top's per-process sum
-        cpu = cpu_from_top(run("top -n 2 -d 1 -b 2>/dev/null", timeout=8))
+    if cpu is None:
+        # Sandboxed here (the Termux app on Android 12+ hides /proc/stat, and top
+        # would only see this app's own processes): probe the phone through its own
+        # sshd over loopback, which runs outside the sandbox and reports the whole
+        # system. It also fills in the battery, which termux-battery-status cannot
+        # deliver to this detached process.
+        lb = probe_loopback()
+        if lb is not None:
+            cpu, lb_bat, lb_state, lb_ac = lb
+            if bat is None:
+                bat, state, ac = lb_bat, lb_state, lb_ac
     return {
         "online": True,
         "cpu": None if cpu is None else round(cpu, 1),

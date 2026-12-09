@@ -12,7 +12,7 @@
     { "id": "d3180", "name": "Dell D3180", "host": "192.168.100.38", "user": "roychong", "port": 22, "kind": "linux" },
     { "id": "gt20", "name": "GT20", "host": "192.168.100.242", "user": "u0_a325", "port": 8022, "kind": "android" },
     { "id": "lgv35", "name": "LG V35", "local": true, "kind": "android" },
-    { "id": "mate10", "name": "Mate10", "host": "100.75.77.74", "user": "u0_a206", "port": 8022, "kind": "android", "enabled": false },
+    { "id": "mate10", "name": "Mate10", "host": "192.168.100.22", "user": "u0_a206", "port": 8022, "kind": "android" },
     { "id": "h5x", "name": "Honor 5X", "host": "192.168.100.28", "user": "u0_a109", "port": 8022, "kind": "android", "enabled": false }
   ]
 }

@@ -20,6 +20,9 @@ Only the Python standard library is used; nothing has to be installed with pip.
 - Termux with `openssh` (`pkg install openssh`), `python` and `ping`.
 - `termux-api` for `termux-battery-status` on Android nodes (the phone that collects and any Android node).
 - SSH access from the collecting phone to the nodes (a key in each node's `authorized_keys`).
+- For the **local** node's CPU: the collecting phone's own sshd running and `~/.ssh/id_compute.pub`
+  in its own `~/.ssh/authorized_keys` — the sandbox hides `/proc/stat` there, so the collector
+  probes the phone through its own sshd over loopback (see Limits).
 - The PhoneBox agent running on the computer, reachable over USB (`adb reverse`) or its optional Wi-Fi mode.
 
 ## Setup
@@ -40,7 +43,7 @@ Copy `nodes.example.json` to `nodes.json` and edit the hosts:
 |---|---|
 | `id`, `name` | shown in the widget (`name` is optional) |
 | `host`, `user`, `port` | SSH target |
-| `kind` | `linux` (CPU from `/proc/stat`) or `android` (memory/battery/temperature only) |
+| `kind` | `linux` (CPU from `/proc/stat`) or `android` (memory/battery/temperature, plus CPU when readable) |
 | `local: true` | probe the phone itself, no SSH |
 | `key` | private key (default `~/.ssh/id_compute`) |
 | `ping` | address to ping for latency (defaults to `host`) |
@@ -144,10 +147,14 @@ Memory is in MB. A value the node cannot report is `null`, never `0`.
 
 ## Limits
 
-- **Android CPU is collected when readable.** On nodes whose `/proc/stat` is accessible the load is read directly.
-  Where `/proc/stat` is denied and toybox `top` reports a bogus constant `800%idle` (a stock `u0_a…` device),
-  `cpu` is instead summed from the per-process `%CPU` column of the last `top` sampling block — accurate even
-  though `top`'s aggregate row is not. A node that truly cannot report CPU still sends `null` (widget shows `—`).
+- **Android CPU is collected when the view is whole.** On nodes whose `/proc/stat` is accessible the load is
+  read directly. Where `/proc/stat` is denied (the Termux app sandbox on Android 12+), `top` only lists the
+  app's own ~20 processes — summing that view would report a bogus few percent, so it is refused and `cpu`
+  stays `null`. The **local** node instead probes the phone through its own sshd over loopback
+  (`u0_a…@127.0.0.1:8022`), which runs outside the sandbox and reports the real system; that needs the
+  collector's key in its own `authorized_keys` and sshd running (a Magisk-service or SvcHub-style sshd
+  qualifies). Remote Android nodes whose sshd also runs in the sandbox report `cpu: null` until they are
+  rooted or their sshd runs outside the sandbox. PC nodes are unaffected.
 - Thermal sensors differ per device; a node without readable `thermal_zone`/`hwmon` reports `temp: null`.
 - `nvidia-smi` is used when present; AMD/Intel GPUs are not polled.
 - When neither endpoint is reachable (PC off, or phone on a charger without Wi-Fi mode), the collector keeps
