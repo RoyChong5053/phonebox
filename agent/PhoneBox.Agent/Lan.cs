@@ -93,6 +93,7 @@ public static class Lan
         || path.StartsWithSegments("/api/media") || path.StartsWithSegments("/api/volume") || path.StartsWithSegments("/api/quotas")
         || path.StartsWithSegments("/api/work") || path.StartsWithSegments("/api/procs") || path.StartsWithSegments("/api/run")
         || path.StartsWithSegments("/api/apps") || path.StartsWithSegments("/api/shortcuts/icon") || path.StartsWithSegments("/api/console") || path == "/api/dictate"
+        || path.StartsWithSegments("/api/tmux")
         // the panel UI itself, loaded by the phone through the /agent/ proxy (scripts, styles, widget modules); GETs
         // of static files only, the data still needs the phone key
         || path.StartsWithSegments("/panel")

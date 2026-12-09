@@ -272,6 +272,27 @@
     return { snapshot: { available: true, error: null, containers: live, updated: now() } };
   }
 
+  // a btop-style pane as `tmux capture-pane -p -e` would return it: ANSI colours in, SGR out.
+  // The widget's own colour handling is exercised by the tests, so the values here lean on the
+  // basics: 16-colour + 256-colour + truecolor foregrounds, bold, inverse, background fills.
+  const tmuxScreen = (host, session, window) => {
+    const bar = (label, val, pct) => `\x1b[1;38;5;244m ${label} \x1b[0m\x1b[38;2;120;200;255m${val}\x1b[0m ` +
+      `\x1b[38;5;46m${'█'.repeat(Math.round(pct / 5))}\x1b[38;5;238m${'░'.repeat(20 - Math.round(pct / 5))}\x1b[0m ${pct}%`;
+    return {
+      ok: true, host, session, window, attached: 0,
+      text: [
+        `\x1b[7;1;38;5;231m btop \x1b[0m\x1b[38;5;244m${session} @ ${host || 'this PC'}\x1b[0m`,
+        bar('CPU', ' 42%', 42), bar('MEM', '12.4G', 61),
+        '\x1b[1m\x1b[38;5;226m GPU 0  \x1b[0m\x1b[38;5;208mNVIDIA RTX 4090\x1b[0m',
+        bar('GPU', ' 87%', 87), bar('VRAM', '19.2G', 94),
+        `\x1b[38;5;244m \x1b[0m\x1b[38;5;244mprocesses\x1b[0m`,
+        `\x1b[38;5;250m  1234  python  train.py --epochs 200\x1b[0m`,
+        `\x1b[38;5;250m  4321  node    vite build\x1b[0m`,
+        `\x1b[38;5;250m  9876  \x1b[0m\x1b[38;5;214mhtop\x1b[0m`,
+      ].join('\n'),
+    };
+  };
+
   // made-up calendar around the current time: one meeting is on now
   function calendar() {
     const day = new Date(new Date().toDateString()).getTime(), H = 3600e3, M = 60e3, t = now();
@@ -585,6 +606,18 @@
     }
     if (path === '/api/calendar') return json(calendar());
     if (path === '/api/docker') return json({ ...docker(), control: allows(await config(), (t) => t === 'docker') });
+    if (path === '/api/tmux/pane') {
+      const host = q.get('host') || '';
+      if (host && !/^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/.test(host)) return json({ ok: false, host, session: q.get('session') || '', text: '', reason: 'bad-host' });
+      const session = q.get('session') || '';
+      if (session === 'gone') return json({ ok: false, host, session, text: '', reason: 'no-session' });
+      return json(tmuxScreen(host, session || 'work', 'btop'));
+    }
+    if (path === '/api/tmux/sessions') {
+      const host = q.get('host') || '';
+      if (host === 'down') return json({ ok: false, host, sessions: [], reason: 'unreachable' });
+      return json({ ok: true, host, sessions: ['work', 'nvtop', 'build'] });
+    }
     if (path === '/api/obs') { const c = await config(); return json({ ...obsState(), enabled: c.obs?.enabled !== false, control: widgets(c).some((w) => w.type === 'obs' && w.options?.control === true) }); }
     if (path === '/api/discord') {
       const c = await config();

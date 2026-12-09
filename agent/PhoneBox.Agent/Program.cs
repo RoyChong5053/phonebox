@@ -71,6 +71,7 @@ builder.Services.AddSingleton<ControlDeck>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ControlDeck>());
 builder.Services.AddSingleton<PushStore>();
 builder.Services.AddSingleton<CommandRunner>();
+builder.Services.AddSingleton<TmuxMirror>();
 builder.Services.AddSingleton<ApprovalStore>();
 builder.Services.AddSingleton<HomeAssistant>();
 builder.Services.AddSingleton<AppConsole>();
@@ -545,6 +546,12 @@ app.MapGet("/api/camera", (string? widget, string? fresh, HttpRequest req, HttpR
 });
 app.MapPost("/api/feeds/open", (string? id, FeedMonitor feeds) =>
     feeds.Open(id) is { } error ? Results.BadRequest(new { error }) : Results.Ok(new { ok = true }));
+
+// tmux mirror (widget): the pane of a local or ssh-reachable tmux session, with its ANSI colours. Read-only.
+app.MapGet("/api/tmux/pane", async (string? host, string? session, TmuxMirror tmux, CancellationToken ct) =>
+    Results.Json(await tmux.PaneAsync(host, session, ct)));
+app.MapGet("/api/tmux/sessions", async (string? host, TmuxMirror tmux, CancellationToken ct) =>
+    Results.Json(await tmux.SessionsAsync(host, ct)));
 
 // Docker / Podman containers (Docker widget); start / stop / restart only if a widget allows it.
 app.MapGet("/api/docker", async (DockerMonitor docker, CancellationToken ct) =>

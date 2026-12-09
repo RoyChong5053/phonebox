@@ -1222,6 +1222,7 @@ function widgetSummary(w) {
     case 'quotaring': return `${choice('provider')} · ${choice('limit').split(' (')[0]}`;
     case 'analog': return o.label || o.zone || '';
     case 'ledclock': return choice('color');
+    case 'tmux-mirror': return (o.host || t('w.tmux.thisPc')) + (o.session ? ' · ' + o.session : '');
     case 'topprocs': case 'breathe': return choice(w.type === 'topprocs' ? 'sort' : 'pattern');
     case 'gpu': return choice('adapter');
     case 'timer': case 'counter': return o.label || '';
