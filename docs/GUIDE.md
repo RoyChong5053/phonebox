@@ -97,6 +97,13 @@ a Camera widget for it is on the phone's screen, at 5 frames a second by default
 
 **Trackpad** turns a tile into a laptop-style touchpad for the computer with precision acceleration, tap to click, two fingers to right-click, hold to drag, and two-finger scrolling or an optional edge scrollbar. For safety, mouse control is turned off by default: check **Allow controlling the mouse from the phone** in the widget's settings on an enabled page. Supported on Windows (native input) and Linux (with `xdotool` under X11; Wayland sessions block synthetic mouse input); macOS is not supported yet.
 
+**tmux mirror** shows a tmux pane on the phone, in the pane's own colours: leave the host option empty for this PC's tmux
+server, or type the alias of another machine from `~/.ssh/config` (the agent reaches it with `ssh`, so a rented Vast.ai
+instance works as soon as the helper scripts have refreshed its address). It is read-only — nothing you do on the phone is
+sent to the session — and it shows the live screen only, with no scrollback. The widget scales the font so the whole pane
+fits, so a session made for a phone screen reads best: `tmux new -d -s work -x 52 -y 18 'btop'` gives a pane whose every
+line lands on the panel instead of one the widget has to shrink to a thread.
+
 **Smart Stack** combines up to 12 widgets in one slot. Add it from the Layout category, then drag widgets into it or
 use its picker. Reorder cards, open their settings, or disable individual cards. Tap the dots or swipe vertically to
 change cards; horizontal swipes still change pages. Focused controls pause rotation. Command widgets belong directly
