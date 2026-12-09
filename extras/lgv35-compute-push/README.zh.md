@@ -145,13 +145,15 @@ loginctl enable-linger "$USER"
 
 ## 已知限制
 
-- **Android 节点只有在「视野完整」时才采 CPU**：`/proc/stat` 可读的节点直接读取负载。`/proc/stat` 被拒时
-  （Android 12+ 的 Termux 应用沙箱），`top` 只能看到应用自己的 ~20 个进程——对这种残缺视野求和会得到假的
-  个位数百分比，因此直接拒绝，`cpu` 保持 `null`。**本机**节点改为经 loopback 走自己的 sshd
-  （`u0_a…@127.0.0.1:8022`）探测：那个会话在沙箱之外，报的是真实系统负载——前提是采集器的钥匙在自己的
-  `authorized_keys` 里且 sshd 在运行（Magisk service / SvcHub 一类的 sshd 都符合）。远程 Android 节点如果
-  sshd 也在沙箱里，就只能报 `cpu: null`，除非 root 或让 sshd 跑在沙箱外。PC 节点不受影响。
-- GT20 的温度传感器不可读，`temp` 为 `null`。
+- **Android CPU**：`/proc/stat` 可读的节点直接读取负载，报真实的全机占用。非 root 节点的 Termux 沙箱
+  （Android 12+）拒绝 `/proc/stat`，`cpu` 退回对最后一次 `top` 采样里各进程 `%CPU` 列求和——沙箱 shell 里
+  这个视野只包含 Termux 账户自己的进程（也就是你 ssh 进去跑的程序），所以这个数是刻意保留的「该负载参考值」，
+  不是全机负载（聊胜于无）。**本机**节点则经 loopback 走自己的 sshd（`u0_a…@127.0.0.1:8022`）探测：那个会话
+  在沙箱之外，报的是真实系统负载——前提是采集器的钥匙在自己的 `authorized_keys` 里且 sshd 在运行
+  （Magisk service / SvcHub 一类的 sshd 都符合）。PC 节点不受影响。
+- **温度**：thermal_zone / hwmon 可读时照读。沙箱里两者都被隐藏时，先试 `dumpsys thermalservice`——
+  有的机器允许 app uid dump，能拿到真实 CPU/SOC/SKIN 温度（GT20 可以）；EMUI 则拒绝 dump（Mate10）。
+  最后退回 `termux-battery-status` 的**电池温度**——间接但真实。全都没有的节点报 `temp: null`。
 - GPU 只支持 `nvidia-smi`（LOQ 的 RTX 4060），AMD/Intel 不采集。
 - 电脑关机或手机插充电器但没开 Wi-Fi 模式时，上报会失败并**退避重试**（间隔逐渐加大，最高 60s），
   减少空转耗电；agent 的 TTL 会把旧值清掉，面板显示“无数据”，不会显示过期数字。

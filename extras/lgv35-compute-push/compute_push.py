@@ -15,11 +15,12 @@ Linux nodes are sampled over SSH with a single command per node: two /proc/stat 
 nvidia-smi. Android/Termux nodes report the same set: CPU comes from two /proc/stat
 reads when the kernel lets us in, otherwise from summing `top`'s per-process %CPU
 column — the top aggregate header reports a constant "800%idle" on many builds and is
-therefore not trusted, and a sandboxed shell (the Termux app on Android 12+) sees only
-its own ~20 processes, so such truncated listings are refused instead of summed into
-a bogus few percent. The local node, when the sandbox hides /proc/stat, probes the
-phone through its own sshd over loopback, which runs outside the sandbox.
-A field the machine cannot report is null.
+therefore not trusted. On a non-rooted node the sandboxed `top` only sees the Termux
+account's own processes (the programs launched over ssh), which is the deliberate
+reference reading there. The local node, when the sandbox hides /proc/stat, probes the
+phone through its own sshd over loopback, which runs outside the sandbox and reports
+the whole system. Temperature falls back to the thermal service dump, then the battery
+sensor, when the thermal zones are hidden. A field the machine cannot report is null.
 
 Usage:
     python3 compute_push.py --once --dry-run     # print the payload, push nothing
@@ -140,7 +141,10 @@ ANDROID_CMD = (
     "echo ---MEM; head -3 /proc/meminfo; "
     "echo ---SYS; nproc; "
     "echo ---PWR; " + PWR_ANDROID + "; "
-    "echo ---TEMP; " + TEMP
+    "echo ---TEMP; " + TEMP + "; "
+    # Thermal zones are hidden from the app sandbox on some devices, but a few
+    # still let an app-uid dump the thermal service (gt20 does; EMUI denies it).
+    "/system/bin/dumpsys thermalservice 2>/dev/null | grep mName="
 )
 
 TEMP_PREFS = ("x86_pkg", "k10temp", "coretemp", "cpu", "core", "pkg", "acpi", "soc", "tsens", "therm")
@@ -186,10 +190,11 @@ def cpu_from_top(out):
 
     The aggregate header line is unreliable on many Android builds (it reports ~100%
     idle even under load), so we sum the per-process %CPU column of the LAST sample
-    instead. Returns 0..100 (a value past a core's speed is possible on multi-core),
-    or None when top gave us nothing we could read — including sandboxed listings,
-    which would otherwise sum the app's own handful of processes into a bogus few
-    percent (see the process-count guard below).
+    instead. On a non-rooted node whose shell runs in the Termux sandbox, that view
+    holds the account's own processes — the programs launched over ssh — so the sum
+    is a deliberate reference reading of this workload rather than the whole system
+    (better than nothing by design). Returns 0..100 (a value past a core's speed is
+    possible on multi-core), or None when top gave us nothing we could read.
     """
     blocks, cur = [], []
     for ln in out.splitlines():
@@ -201,12 +206,6 @@ def cpu_from_top(out):
     if cur:
         blocks.append(cur)
     if not blocks:
-        return None
-    # A sandboxed view (app-domain shell on Android 12+) lists only the app's own
-    # dozen-ish processes and denies /proc/stat; summing it reports a bogus few
-    # percent. A real Android system shows 80+ process rows, so anything far below
-    # that is a hidden view, not a measurement.
-    if sum(1 for ln in blocks[-1] if ln.split() and ln.split()[0].isdigit()) < 60:
         return None
     total = 0.0
     got = False
@@ -351,6 +350,37 @@ def parse_temp(text):
     return round(zones[0][1]) if zones else None
 
 
+def dumpsys_temp(text):
+    """SoC temperature parsed from `dumpsys thermalservice` output, else None.
+
+    Devices that hide the thermal sysfs from the app sandbox sometimes still
+    allow an app-uid dump of the thermal service (gt20 lists real CPU/SOC/SKIN
+    entries; EMUI denies the dump). Same preference order as parse_temp.
+    """
+    zones = []
+    for m in re.finditer(r"mValue=([\d.]+).*?mName=([A-Za-z_]+)", text or ""):
+        v = temp_c(m.group(1))
+        if v is not None:
+            zones.append((m.group(2).lower(), v))
+    for pref in TEMP_PREFS:
+        for kind, v in zones:
+            if pref in kind:
+                return round(v)
+    return round(zones[0][1]) if zones else None
+
+
+def battery_temp_c(text):
+    """Battery temperature (°C) from termux-battery-status JSON, else None.
+
+    Phones that hide the thermal zones and power_supply sysfs from the app
+    sandbox (Android 12+, EMUI) still report this through the battery API: an
+    indirect but real device temperature, better than nothing.
+    """
+    m = re.search(r'"temperature":\s*([\d.]+)', text or "")
+    v = temp_c(m.group(1)) if m else None
+    return round(v) if v is not None else None
+
+
 def parse_gpu(text):
     line = (text.strip().splitlines() or [""])[0]
     if not line or "NOGPU" in line or "Not Supported" in line or "N/A" in line:
@@ -426,16 +456,20 @@ def probe_android(node):
     cores, _, _ = system_info(sec.get("SYS", ""))
     bat, state, ac = parse_battery(sec.get("PWR", ""))
     cpu = cpu_from_head(sec.get("HEAD", ""))
+    temp = parse_temp(sec.get("TEMP", ""))
+    if temp is None:  # thermal sysfs hidden from the sandbox: try the thermal service
+        temp = dumpsys_temp(sec.get("TEMP", ""))
+    if temp is None:  # and no service dump either: the battery sensor still answers
+        temp = battery_temp_c(sec.get("PWR", ""))
     return {
         "online": total is not None,
-        # Android may hide /proc/stat; the top sum that follows refuses sandboxed
-        # listings (too few processes to be the whole system), so `cpu` stays null
-        # there. The load field is unused by the widget, `cpu` (0..100) is displayed.
+        # Android may hide /proc/stat (then top's per-process sum is used); the load
+        # field is unused by the widget, `cpu` (0..100) is what gets displayed.
         "cpu": None if cpu is None else round(cpu, 1),
         "cores": cores, "load": None, "uptime": None,
         "ram_used": used, "ram_total": total,
         "bat": bat, "bat_state": state, "ac": ac,
-        "temp": parse_temp(sec.get("TEMP", "")),
+        "temp": temp,
     }
 
 
@@ -447,8 +481,8 @@ LOCAL_SSH_PORT = int(os.environ.get("PHONEBOX_LOCAL_SSH_PORT") or 8022)
 
 
 def probe_loopback():
-    """(cpu, bat, state, ac) for this phone via its own sshd over loopback;
-    None when sshd is unreachable or refuses the key."""
+    """(cpu, bat, state, ac, battery temp °C) for this phone via its own sshd
+    over loopback; None when sshd is unreachable or refuses the key."""
     try:
         out = ssh({"host": "127.0.0.1", "port": LOCAL_SSH_PORT, "user": getpass.getuser()},
                   "echo ---HEAD; " + STAT_BLOCK + "; echo ---PWR; " + PWR_ANDROID, timeout=8)
@@ -459,12 +493,13 @@ def probe_loopback():
     sec = split_sections(out)
     cpu = cpu_pair(sec.get("HEAD", ""))
     bat, state, ac = parse_battery(sec.get("PWR", ""))
-    return cpu, bat, state, ac
+    return cpu, bat, state, ac, battery_temp_c(sec.get("PWR", ""))
 
 
 def probe_local(node):
     used, total = meminfo(open("/proc/meminfo", encoding="utf-8", errors="ignore").read())
-    bat, state, ac = parse_battery(run("termux-battery-status", timeout=8) if shutil.which("termux-battery-status") else "")
+    bat_text = run("termux-battery-status", timeout=8) if shutil.which("termux-battery-status") else ""
+    bat, state, ac = parse_battery(bat_text)
     zones = []
     for base in ("/sys/class/thermal",):
         try:
@@ -481,6 +516,9 @@ def probe_local(node):
         except OSError:
             pass
     cpu = cpu_stat_local()
+    temp = parse_temp("\n".join(zones))
+    if temp is None:  # sensors hidden from the sandbox: the battery sensor still answers
+        temp = battery_temp_c(bat_text)
     if cpu is None:
         # Sandboxed here (the Termux app on Android 12+ hides /proc/stat, and top
         # would only see this app's own processes): probe the phone through its own
@@ -489,9 +527,11 @@ def probe_local(node):
         # deliver to this detached process.
         lb = probe_loopback()
         if lb is not None:
-            cpu, lb_bat, lb_state, lb_ac = lb
+            cpu, lb_bat, lb_state, lb_ac, lb_temp = lb
             if bat is None:
                 bat, state, ac = lb_bat, lb_state, lb_ac
+            if temp is None:
+                temp = lb_temp
     return {
         "online": True,
         "cpu": None if cpu is None else round(cpu, 1),
@@ -499,7 +539,7 @@ def probe_local(node):
         "load": None, "uptime": None,
         "ram_used": used, "ram_total": total,
         "bat": bat, "bat_state": state, "ac": ac,
-        "temp": parse_temp("\n".join(zones)),
+        "temp": temp,
     }
 
 

@@ -147,15 +147,18 @@ Memory is in MB. A value the node cannot report is `null`, never `0`.
 
 ## Limits
 
-- **Android CPU is collected when the view is whole.** On nodes whose `/proc/stat` is accessible the load is
-  read directly. Where `/proc/stat` is denied (the Termux app sandbox on Android 12+), `top` only lists the
-  app's own ~20 processes — summing that view would report a bogus few percent, so it is refused and `cpu`
-  stays `null`. The **local** node instead probes the phone through its own sshd over loopback
-  (`u0_a…@127.0.0.1:8022`), which runs outside the sandbox and reports the real system; that needs the
-  collector's key in its own `authorized_keys` and sshd running (a Magisk-service or SvcHub-style sshd
-  qualifies). Remote Android nodes whose sshd also runs in the sandbox report `cpu: null` until they are
-  rooted or their sshd runs outside the sandbox. PC nodes are unaffected.
-- Thermal sensors differ per device; a node without readable `thermal_zone`/`hwmon` reports `temp: null`.
+- **Android CPU.** Nodes whose `/proc/stat` is accessible report the true whole-system load. On non-rooted
+  nodes the Termux sandbox (Android 12+) denies `/proc/stat`, so `cpu` falls back to summing the per-process
+  `%CPU` column of the last `top` block — on a sandboxed shell that view holds the Termux account's own
+  processes, i.e. the programs you launch over ssh, so the number is a deliberate reference reading of that
+  workload rather than the whole system (better than nothing by design). The **local** node instead probes
+  the phone through its own sshd over loopback (`u0_a…@127.0.0.1:8022`), which runs outside the sandbox and
+  reports the real system; that needs the collector's key in its own `authorized_keys` and sshd running (a
+  Magisk-service or SvcHub-style sshd qualifies). PC nodes are unaffected.
+- **Temperature.** Thermal zones / hwmon when readable. Phones that hide both from the app sandbox next try
+  `dumpsys thermalservice` — some devices allow an app-uid dump and report real CPU/SOC/SKIN temperatures
+  (gt20 does); EMUI denies the dump (mate10). The last resort is the **battery temperature** from
+  `termux-battery-status` — indirect but real. A node with none of these reports `temp: null`.
 - `nvidia-smi` is used when present; AMD/Intel GPUs are not polled.
 - When neither endpoint is reachable (PC off, or phone on a charger without Wi-Fi mode), the collector keeps
   running and retries with backoff (up to 60s apart); the agent's TTL removes the stale value.
