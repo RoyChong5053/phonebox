@@ -153,6 +153,8 @@ loginctl enable-linger "$USER"
   （Magisk service / SvcHub 一类的 sshd 都符合）。PC 节点不受影响。
 - **温度**：thermal_zone / hwmon 可读时照读。沙箱里两者都被隐藏时，先试 `dumpsys thermalservice`——
   有的机器允许 app uid dump，能拿到真实 CPU/SOC/SKIN 温度（GT20 可以）；EMUI 则拒绝 dump（Mate10）。
+  注意 dump 里读数出现两次：`Cached temperatures` 块只在有人请求时才刷新，可能几小时冻结在开机值
+  （GT20 曾恒定 75.2 °C），`Current temperatures from HAL` 块才是实时值——解析只取后者。
   最后退回 `termux-battery-status` 的**电池温度**——间接但真实。全都没有的节点报 `temp: null`。
 - GPU 只支持 `nvidia-smi`（LOQ 的 RTX 4060），AMD/Intel 不采集。
 - 电脑关机或手机插充电器但没开 Wi-Fi 模式时，上报会失败并**退避重试**（间隔逐渐加大，最高 60s），

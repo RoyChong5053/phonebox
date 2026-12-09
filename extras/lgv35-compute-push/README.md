@@ -157,7 +157,10 @@ Memory is in MB. A value the node cannot report is `null`, never `0`.
   Magisk-service or SvcHub-style sshd qualifies). PC nodes are unaffected.
 - **Temperature.** Thermal zones / hwmon when readable. Phones that hide both from the app sandbox next try
   `dumpsys thermalservice` — some devices allow an app-uid dump and report real CPU/SOC/SKIN temperatures
-  (gt20 does); EMUI denies the dump (mate10). The last resort is the **battery temperature** from
+  (gt20 does); EMUI denies the dump (mate10). That dump lists the readings twice: a
+  `Cached temperatures` block the service only refreshes on request — which can leave it frozen at
+  boot values for hours (gt20 sat at a flat 75.2 °C there) — and the live `Current temperatures from
+  HAL` block, so the parser reads the live one. The last resort is the **battery temperature** from
   `termux-battery-status` — indirect but real. A node with none of these reports `temp: null`.
 - `nvidia-smi` is used when present; AMD/Intel GPUs are not polled.
 - When neither endpoint is reachable (PC off, or phone on a charger without Wi-Fi mode), the collector keeps

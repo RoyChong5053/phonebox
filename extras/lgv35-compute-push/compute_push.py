@@ -19,8 +19,9 @@ therefore not trusted. On a non-rooted node the sandboxed `top` only sees the Te
 account's own processes (the programs launched over ssh), which is the deliberate
 reference reading there. The local node, when the sandbox hides /proc/stat, probes the
 phone through its own sshd over loopback, which runs outside the sandbox and reports
-the whole system. Temperature falls back to the thermal service dump, then the battery
-sensor, when the thermal zones are hidden. A field the machine cannot report is null.
+the whole system. Temperature falls back to the thermal service's live HAL block, then
+the battery sensor, when the thermal zones are hidden. A field the machine cannot
+report is null.
 
 Usage:
     python3 compute_push.py --once --dry-run     # print the payload, push nothing
@@ -144,7 +145,10 @@ ANDROID_CMD = (
     "echo ---TEMP; " + TEMP + "; "
     # Thermal zones are hidden from the app sandbox on some devices, but a few
     # still let an app-uid dump the thermal service (gt20 does; EMUI denies it).
-    "/system/bin/dumpsys thermalservice 2>/dev/null | grep mName="
+    # Keep the section headers too: the dump lists a "Cached temperatures" block
+    # that can sit frozen at boot values for hours, then the live "Current
+    # temperatures from HAL" block; the parser needs both to tell them apart.
+    "/system/bin/dumpsys thermalservice 2>/dev/null | grep -E \"temperatures(:| from)|mName=\""
 )
 
 TEMP_PREFS = ("x86_pkg", "k10temp", "coretemp", "cpu", "core", "pkg", "acpi", "soc", "tsens", "therm")
@@ -356,17 +360,34 @@ def dumpsys_temp(text):
     Devices that hide the thermal sysfs from the app sandbox sometimes still
     allow an app-uid dump of the thermal service (gt20 lists real CPU/SOC/SKIN
     entries; EMUI denies the dump). Same preference order as parse_temp.
+
+    The dump carries the readings twice: a "Cached temperatures" block the
+    service only refreshes when something asks for it — which can leave it
+    frozen at boot values for hours (gt20 sat at a flat 75.2 °C there) — and
+    the live "Current temperatures from HAL" block. Take the live one; fall
+    back to the cache only on builds that dump no live block.
     """
-    zones = []
-    for m in re.finditer(r"mValue=([\d.]+).*?mName=([A-Za-z_]+)", text or ""):
+    live, cached = [], []
+    section = cached
+    for line in (text or "").splitlines():
+        if "Current temperatures from HAL" in line:
+            section = live
+        elif "Cached temperatures" in line:
+            section = cached
+        m = re.search(r"mValue=([\d.]+).*?mName=([A-Za-z_]+)", line)
+        if not m:
+            continue
         v = temp_c(m.group(1))
         if v is not None:
-            zones.append((m.group(2).lower(), v))
-    for pref in TEMP_PREFS:
-        for kind, v in zones:
-            if pref in kind:
-                return round(v)
-    return round(zones[0][1]) if zones else None
+            section.append((m.group(2).lower(), v))
+    for zones in (live, cached):
+        for pref in TEMP_PREFS:
+            for kind, v in zones:
+                if pref in kind:
+                    return round(v)
+        if zones:
+            return round(zones[0][1])
+    return None
 
 
 def battery_temp_c(text):
