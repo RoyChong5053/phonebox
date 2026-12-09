@@ -6,9 +6,10 @@ import { W } from '../registry.js';
 // ssh alias in the widget's host option (the names in ~/.ssh/config — helper scripts
 // like the Vast.ai one keep those fresh, so a rented instance needs no setting here).
 // The agent runs `tmux capture-pane -p -e` and the pane arrives with its ANSI colours,
-// so TUI screens like btop or nvtop are drawn as they look in a terminal. The font
-// scales so the whole pane fits the widget; a pane wider than the smallest readable
-// font scrolls sideways instead of shrinking into nothing. Nothing is ever sent back.
+// so TUI screens like btop or nvtop are drawn as they look in a terminal. The font scales
+// so the whole pane fits its cell — a cell can be small and a pane tall, and the pane is
+// never clipped — with a zoom option on top and a fill-the-width mode for when reading
+// matters more than seeing all of it. Nothing is ever sent back.
 const A16 = ['#000000', '#cd0000', '#00cd00', '#cdcd00', '#0000ee', '#cd00cd', '#00cdcd', '#e5e5e5',
   '#7f7f7f', '#ff0000', '#00ff00', '#ffff00', '#5c5cff', '#ff00ff', '#00ffff', '#ffffff'];
 const c256 = (n) => {
@@ -126,11 +127,22 @@ W['tmux-mirror'] = {
     const want = String(o.session || '').trim();
     const every = Math.max(1, Math.min(60, +o.interval || 2)) * 1000;
     const qs = 'host=' + encodeURIComponent(host) + '&session=' + encodeURIComponent(want);
+    // how the pane is placed in the box, and a zoom on top of it: 'whole' never clips,
+    // 'width' fills the box across and lets a tall pane scroll down
+    const mode = o.fit === 'width' ? 'width' : 'whole';
+    const zoom = Math.max(25, Math.min(400, +o.zoom || 100)) / 100;
 
     const dot = h('i', 'tm-dot');
     const title = h('div', 'tm-title');
     const head = h('div', 'tm-head', dot, host ? h('span', 'tm-host', host) : null, title);
     const screen = h('div', 'tm-screen');
+    // The pane is drawn at a base font size and then scaled as a whole: Android's WebView
+    // refuses to draw a font below its minimum (8 px on the lgv35), so shrinking the font to
+    // fit a tall pane used to stop dead at that floor and leave the rest of the pane hanging
+    // off the bottom of the cell. A transform has no floor, so the whole pane lands in the
+    // cell on every device, and the box it scales is what the scroll bars look at.
+    const zoomEl = h('div', 'tm-zoom');
+    screen.append(zoomEl);
     const note = h('div', 'tm-note', t('w.loading'));
     box.append(head, screen, note);
 
@@ -138,16 +150,37 @@ W['tmux-mirror'] = {
     let cols = 0, rows = 0;
     const visible = () => !document.body.classList.contains('night') && pages[curPage] === page && !box.closest('.stack-item:not(.active)');
 
-    // The whole pane into the widget: as large a font as both dimensions allow.
-    // Below the readable floor the screen scrolls sideways instead of shrinking.
-    // 16/12 px are the screen's padding (5px 7px in the CSS); +1 column of slack
-    // keeps rounding from tipping a full-width pane into a scrollbar.
+    // The smallest font this device will draw. Asked for 1 px and read back: a desktop browser
+    // answers 1 px, Android's WebView answers its floor (8 px on the lgv35). The pane is laid
+    // out at that floor or at 8 px, whichever is the larger, so no part of it is ever clamped
+    // and the transform below is the only thing that decides how big it ends up.
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;font-size:1px';
+    probe.textContent = 'x';
+    box.appendChild(probe);
+    let base = 0;
+
+    // The scale at which the pane exactly fills the cell, times the zoom option. 'whole' (the
+    // default) keeps every row and column on screen however small that makes it; 'width' fills
+    // the cell across and lets a tall pane scroll down; zoom scales either. 16/12 px are the
+    // screen's padding (5px 7px in the CSS) less a little slack, and a row of slack keeps the
+    // rounding from tipping the pane over the edge. The bars and the scrolling appear only
+    // when the scaled pane really is bigger than the cell, so an overflow then reads as "there
+    // is more" rather than as a stuck widget.
     const fit = () => {
-      const bw = screen.clientWidth - 16, bh = screen.clientHeight - 12;
-      if (!bw || !bh || !cols || !rows) return;
-      const fw = bw / (cols * 0.602 + 1); // a monospace advance is ~0.6em
-      const fh = bh / (rows * 1.25);      // line-height 1.25 in the CSS
-      screen.style.fontSize = Math.max(5.5, Math.min(15, fw, fh)).toFixed(2) + 'px';
+      const rw = screen.clientWidth - 16, rh = screen.clientHeight - 12; // the room, less the padding
+      if (!cols || !rows) return;
+      if (!base) {
+        base = Math.max(8, parseFloat(getComputedStyle(probe).fontSize) || 1);
+        zoomEl.style.fontSize = base + 'px';
+      }
+      const cw = zoomEl.scrollWidth, ch = zoomEl.offsetHeight; // the pane as laid out, untransformed
+      if (!cw || !ch) return;
+      const bw = Math.max(1, rw), bh = Math.max(1, rh);
+      const k = Math.min(12, Math.max(0.01, (mode === 'width' ? bw / cw : Math.min(bw / cw, bh / ch)) * zoom));
+      zoomEl.style.transform = 'scale(' + k.toFixed(4) + ')';
+      // a cell with no room left (a one-row widget) has nothing to scroll to either way
+      screen.classList.toggle('scrolls', (rw > 0 && cw * k > rw + 1) || (rh > 0 && ch * k > rh + 1));
     };
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe(box);
 
@@ -156,7 +189,7 @@ W['tmux-mirror'] = {
         const [key, cls] = REASONS[d && d.reason] || REASONS.error;
         dot.className = 'tm-dot ' + cls;
         dot.title = (d && d.reason) || 'offline';
-        if (lastText === null) { screen.innerHTML = ''; note.textContent = t(key); note.hidden = false; }
+        if (lastText === null) { zoomEl.innerHTML = ''; note.textContent = t(key); note.hidden = false; }
         else { note.hidden = true; screen.classList.add('stale'); } // keep the last frame, dimmed
         return;
       }
@@ -177,7 +210,7 @@ W['tmux-mirror'] = {
         rows = lines.length;
         cols = 1;
         for (const l of lines) cols = Math.max(cols, l.replace(/\t/g, '    ').length);
-        screen.innerHTML = ansiHtml(raw);
+        zoomEl.innerHTML = ansiHtml(raw);
         fit();
       }
     };

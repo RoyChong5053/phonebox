@@ -53,36 +53,113 @@ test('the mirror draws the pane in its own colours and never sends anything back
   expect(errors).toEqual([]);
 });
 
-test('the font scales so the whole pane fits, and a wide pane scrolls instead of shrinking', async ({ page }) => {
-  await layout(page, {}, { w: 8, h: 4 });
-  await expect(page.locator('.tm-title')).toHaveText('work · btop');
-  const size = () => page.locator('.tm-screen').evaluate((el) => parseFloat(el.style.fontSize));
-  await expect.poll(size).toBeGreaterThan(0);
-
-  // a six-cell widget on a phone is small: the pane must fit inside it without clipping
-  const fit = await page.locator('.tm-screen').evaluate((el) => ({
-    scrollW: el.scrollWidth, clientW: el.clientWidth, scrollH: el.scrollHeight, clientH: el.clientHeight,
-  }));
-  expect(fit.scrollH).toBeLessThanOrEqual(fit.clientH + 1);
-  expect(fit.scrollW).toBeLessThanOrEqual(fit.clientW + 1);
-
-  // a pane far wider than the widget: at the readable floor it scrolls sideways rather than turning to dust
-  await page.evaluate(() => {
+// Serve a pane of a given shape. An editor session is the case that matters: opencode runs
+// at 95x47, and in a small cell that used to hang off the bottom of the widget.
+async function servePane(page, rows = 47, cols = 95) {
+  await page.evaluate(({ rows, cols }) => {
     const demo = window.fetch;
     window.fetch = (url, init) => {
       const u = String(url);
       if (u.includes('/api/tmux/pane')) {
         return Promise.resolve(new Response(JSON.stringify({
-          ok: true, host: '', session: 'wide', window: 'build', attached: 0,
-          text: Array.from({ length: 40 }, (_, i) => `\x1b[38;5;${2 + (i % 6)}m${'x'.repeat(300)}\x1b[0m`).join('\n'),
+          ok: true, host: '', session: 'editor', window: 'code', attached: 0,
+          text: Array.from({ length: rows }, (_, i) => `\x1b[38;5;${2 + (i % 6)}m${'x'.repeat(cols)}\x1b[0m`).join('\n'),
         }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
       }
       return demo(url, init);
     };
-  });
-  await expect.poll(() => page.locator('.tm-screen').evaluate((el) => parseFloat(el.style.fontSize))).toBe(5.5);
-  const wide = await page.locator('.tm-screen').evaluate((el) => ({ scrollW: el.scrollWidth, clientW: el.clientWidth }));
-  expect(wide.scrollW).toBeGreaterThan(wide.clientW); // sideways scrolling, not a 1px font
+  }, { rows, cols });
+}
+// The pane's scaled box as the browser draws it, and the cell it has to live in. The scale is
+// read off the transform, not off a font size: a device that refuses fonts below its minimum
+// would make a font-size fit lie about what is on screen.
+const geomOf = (page) => page.locator('.tm-screen').evaluate((el) => {
+  const z = el.querySelector('.tm-zoom');
+  const r = z.getBoundingClientRect();
+  return {
+    scale: new DOMMatrixReadOnly(getComputedStyle(z).transform).a,
+    vw: r.width, vh: r.height,
+    cw: el.clientWidth, ch: el.clientHeight, // the whole screen box; the widget leaves slack inside
+    sw: el.scrollWidth, sh: el.scrollHeight,
+  };
+});
+/** Wait for the served pane to be the one on screen (the widget polls on its own interval). */
+const editor = (page) => expect(page.locator('.tm-title')).toHaveText('editor · code');
+const scrolls = (page) => expect(page.locator('.tm-screen')).toHaveClass(/scrolls/);
+const noScrolls = (page) => expect(page.locator('.tm-screen')).not.toHaveClass(/scrolls/);
+
+test('the whole pane fits its cell, whatever shape it is and whatever the cell is resized to', async ({ page }) => {
+  await layout(page, { interval: 1 }, { w: 6, h: 3 });
+  await servePane(page);
+  await editor(page);
+  // a six-cell widget is small and the pane is tall: every row and column is on screen, which
+  // a font-size fit could not do on a device that refuses to draw fonts below its minimum
+  let g = await geomOf(page);
+  expect(g.vw).toBeLessThanOrEqual(g.cw + 1);
+  expect(g.vh).toBeLessThanOrEqual(g.ch + 1);
+  await noScrolls(page);
+
+  // and it follows the cell: the same pane in a bigger cell draws bigger, still whole
+  await layout(page, { interval: 1 }, { w: 8, h: 4 });
+  await servePane(page);
+  await editor(page);
+  const big = await geomOf(page);
+  expect(big.scale).toBeGreaterThan(g.scale);
+  expect(big.vw).toBeLessThanOrEqual(big.cw + 1);
+  expect(big.vh).toBeLessThanOrEqual(big.ch + 1);
+  await noScrolls(page);
+
+  // a cell too small to keep the pane readable still shows all of it, scaled down
+  await layout(page, { interval: 1 }, { w: 3, h: 1 });
+  await servePane(page);
+  await editor(page);
+  g = await geomOf(page);
+  expect(g.vw).toBeLessThanOrEqual(g.cw + 1);
+  expect(g.vh).toBeLessThanOrEqual(g.ch + 1);
+  await noScrolls(page);
+});
+
+test('zoom scales the pane, and what it pushes out of the cell becomes scrollable', async ({ page }) => {
+  await layout(page, { interval: 1 }, { w: 6, h: 3 });
+  await servePane(page);
+  await editor(page);
+  const whole = await geomOf(page);
+
+  await layout(page, { interval: 1, zoom: 200 }, { w: 6, h: 3 });
+  await servePane(page);
+  await editor(page);
+  const big = await geomOf(page);
+  expect(big.scale).toBeGreaterThan(whole.scale * 1.9); // twice the fit scale
+  expect(big.scale).toBeLessThan(whole.scale * 2.1);
+  expect(big.vh).toBeGreaterThan(big.ch); // it no longer fits, and that is the point
+  await scrolls(page);                     // the bars say there is more
+  expect(big.sh).toBeGreaterThan(big.ch);
+  expect(await page.locator('.tm-screen').evaluate((el) => { el.scrollTop = 999; return el.scrollTop; })).toBeGreaterThan(0);
+
+  // below 100% the pane is smaller than the cell: no bars, nothing clipped
+  await layout(page, { interval: 1, zoom: 50 }, { w: 6, h: 3 });
+  await servePane(page);
+  await editor(page);
+  const half = await geomOf(page);
+  expect(half.scale).toBeLessThan(whole.scale * 0.6);
+  expect(half.vh).toBeLessThanOrEqual(half.ch + 1);
+  await noScrolls(page);
+});
+
+test('fill the width keeps the pane readable and lets a tall one scroll down', async ({ page }) => {
+  await layout(page, { interval: 1 }, { w: 6, h: 3 });
+  await servePane(page);
+  await editor(page);
+  const whole = await geomOf(page);
+
+  await layout(page, { interval: 1, fit: 'width' }, { w: 6, h: 3 });
+  await servePane(page);
+  await editor(page);
+  const wide = await geomOf(page);
+  expect(wide.scale).toBeGreaterThan(whole.scale); // sized by the width alone, so a short cell stays readable
+  expect(wide.vw).toBeLessThanOrEqual(wide.cw + 1); // the width is filled, not overrun
+  expect(wide.vh).toBeGreaterThan(wide.ch);         // the height is the part that scrolls
+  await scrolls(page);
 });
 
 test('a host that is away or a session that is gone says so, and keeps the last frame', async ({ page }) => {
