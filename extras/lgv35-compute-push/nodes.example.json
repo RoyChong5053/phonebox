@@ -2,10 +2,11 @@
   "interval": 5,
   "ttl": 30,
   "endpoints": [
-    "http://127.0.0.1:8765",
-    "https://192.168.100.200:8766"
+    "https://192.168.100.200:8766",
+    "http://127.0.0.1:8799"
   ],
   "token_file": "~/.config/phonebox-compute/token",
+  "ca_file": "~/.config/phonebox-compute/lan.pem",
   "nodes": [
     { "id": "loq", "name": "Lenovo LOQ", "host": "192.168.100.200", "user": "roychong", "port": 22, "kind": "linux" },
     { "id": "m64", "name": "Dell M6400", "host": "192.168.100.78", "user": "roychong", "port": 22, "kind": "linux" },

@@ -7,8 +7,8 @@ runs the agent is not polled and does no extra work beyond storing the last JSON
 ```
 phone (Termux)  --ssh-->  Linux / Android nodes
       |
-      |  POST /api/push/compute?ttl=30   (USB: 127.0.0.1:8765 via adb reverse,
-      |                                   Wi-Fi: https://<agent>:8766 + webhook token)
+      |  POST /api/push/compute?ttl=30   (https://<agent>:8766 + webhook token; adb reverse only as a legacy fallback,
+      |                                   see "PC-side reverse keeper" below)
       v
 PhoneBox agent (PC)  --/api/push-->  <compute> widget
 ```
@@ -23,7 +23,7 @@ Only the Python standard library is used; nothing has to be installed with pip.
 - For the **local** node's CPU: the collecting phone's own sshd running and `~/.ssh/id_compute.pub`
   in its own `~/.ssh/authorized_keys` — the sandbox hides `/proc/stat` there, so the collector
   probes the phone through its own sshd over loopback (see Limits).
-- The PhoneBox agent running on the computer, reachable over USB (`adb reverse`) or its optional Wi-Fi mode.
+- The PhoneBox agent running on the computer with its Wi-Fi mode enabled (HTTPS LAN port, default 8766). USB/`adb reverse` is not needed.
 
 ## Setup
 
@@ -53,14 +53,16 @@ Top-level settings:
 
 - `interval` seconds between rounds (default 5).
 - `ttl` seconds the agent keeps the value; after that the widget shows "no data" (default 30).
-- `endpoints` tried in order. `http://127.0.0.1:8765` works over USB (`adb reverse`). To push while the phone is
-  on a charger, enable the agent's Wi-Fi mode and add `https://<agent-ip>:8766`.
+- `endpoints` tried in order. Put the agent's Wi-Fi HTTPS endpoint first (`https://<agent-ip>:8766`); the phone
+  needs no adb connection at all. `http://127.0.0.1:8799` (an `adb reverse` back to the agent's local port) remains
+  only as a legacy fallback for installs that still use the keeper below.
 - `token_file` with the agent's **webhook token**, used only for non-loopback endpoints. Keep it out of git:
   `mkdir -p ~/.config/phonebox-compute && printf %s '<token>' > ~/.config/phonebox-compute/token && chmod 600 ...`
 
 The webhook token is in the agent's settings (`Settings › General › Webhooks`) or in `config.json` as
-`lan.webhookToken`. The laptop HTTPS certificate is self-signed; the collector skips verification because only
-the token authenticates the request.
+`lan.webhookToken`. The laptop HTTPS certificate is self-signed: export the agent's public certificate (from
+its `lan-cert.pfx`) to `~/.config/phonebox-compute/lan.pem` and set `ca_file` so the push verifies that exact
+certificate; without `ca_file` the collector skips verification because only the token authenticates the request.
 
 ## Run
 
@@ -105,24 +107,17 @@ keep failing. Add Termux to the battery optimisation whitelist as well (`adb she
 - Without either, starting Termux and running `~/phonebox/start.sh` is enough; the collector then keeps running
   while the device is awake.
 
-## PC-side reverse keeper
+## PC-side reverse keeper (retired)
 
-The collector pushes to `http://127.0.0.1:8799` on the phone, which must map back to the agent's no-auth local HTTP
-port over USB via `adb reverse tcp:8799 -> tcp:8765`. Two things break that mapping, so a tiny **PC-side** keeper holds
-it (the phone has no adb, so the computer must):
+The collector used to push to `http://127.0.0.1:8799` on the phone, mapped back to the agent's no-auth local HTTP
+port over USB via `adb reverse tcp:8799 -> tcp:8765`, with `maintain_reverse.sh` re-asserting the rule every 10s.
+That made the collector depend on the PC's adb server (shared with e.g. scrcpy sessions for other phones) and on
+Wi-Fi adb staying up on the collecting phone.
 
-- `adb` wipes **every** reverse rule on each USB reconnect, and
-- the agent only re-asserts its own panel reverse (`tcp:8765`), not the collector's `tcp:8799`.
-
-`maintain_reverse.sh` removes and re-adds `tcp:8799 -> tcp:8765` every 10s — a safe no-op when the phone isn't plugged
-in. It runs as a `systemctl --user` unit `phonebox-compute-reverse.service` (`Restart=always`, see `service.d/`), kept
-alive across logout and reboots by:
-
-```sh
-loginctl enable-linger "$USER"
-```
-
-This keeps the collector pushing across USB reconnects and PC reboots without touching anything on the phone.
+It is retired: push straight to `https://<agent-ip>:8766` instead (endpoints + `token_file` + `ca_file` above) and
+stop/disable the `phonebox-compute-reverse.service` unit. `maintain_reverse.sh` now exits immediately unless
+`PHONEBOX_RESTORE_REVERSE=1` is set, so an old installed unit cannot silently reconnect Wi-Fi adb or touch other
+phones' reverse rules; set the variable only to roll back to the adb-reverse setup.
 
 ## Payload
 

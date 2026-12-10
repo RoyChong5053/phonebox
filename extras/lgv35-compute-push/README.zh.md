@@ -115,10 +115,11 @@ adb shell chmod 0755 /data/adb/modules/<模块名>/service.d/phonebox-compute
 
 - `interval`：轮询秒数，默认 5
 - `ttl`：agent 保留秒数，默认 30；超时后 widget 显示无数据
-- `endpoints`：按顺序尝试
-  1. `http://127.0.0.1:8765` —— USB 连接电脑时可用（adb reverse）
-  2. `https://192.168.100.200:8766` —— 手机只插充电器、电脑开着且启用了 Wi-Fi 模式时可用
+- `endpoints`：按顺序尝试（2026-12-11 起 https 直连优先，手机完全不需要 adb）
+  1. `https://192.168.100.200:8766` —— agent 启用 Wi-Fi 模式时的 HTTPS 端口 + webhook token，日常通道
+  2. `http://127.0.0.1:8799` —— 旧 adb reverse 映射，仅作回滚备援
 - `token_file`：webhook token 文件（仅非 loopback 端点使用）。
+- `ca_file`：agent 自签证书的 PEM（可选，设了就钉选验证，取代跳过验证）。
 
 ```sh
 mkdir -p ~/.config/phonebox-compute
@@ -126,22 +127,15 @@ printf %s '<agent 设置里的 webhook token>' > ~/.config/phonebox-compute/toke
 chmod 600 ~/.config/phonebox-compute/token
 ```
 
-## PC 侧 reverse 守护
+## PC 侧 reverse 守护（已退役）
 
-采集器推到手机上的 `http://127.0.0.1:8799`，需经 USB 用 `adb reverse tcp:8799 -> tcp:8765` 映射回 agent 的本地免认证
-HTTP 端口。这个映射有两个天敌，所以需要一个极小的 **PC 侧** 守护（手机没有 adb，只能由电脑维护）：
+采集器过去推到手机上的 `http://127.0.0.1:8799`，经 `adb reverse tcp:8799 -> tcp:8765` 映射回 agent 的本地免认证
+HTTP 端口，并由 PC 侧守护 `maintain_reverse.sh` 每 10 秒重新声明。这让采集器寄生在 PC 的 adb server 上
+（与其他手机的 scrcpy 等用途共用一个 server），也要求采集手机的 Wi-Fi adb 常开。
 
-- `adb` 每次 USB 重连都会**清空所有** reverse 规则，而且
-- agent 只重新声明自己的 panel reverse（`tcp:8765`），不声明采集器的 `tcp:8799`。
-
-`maintain_reverse.sh` 每 10 秒移除并重新添加 `tcp:8799 -> tcp:8765`——手机没插时是安全的空操作。它以
-`systemctl --user` 单元 `phonebox-compute-reverse.service`（`Restart=always`，见 `service.d/`）运行，配合：
-
-```sh
-loginctl enable-linger "$USER"
-```
-
-即可在登出后、PC 重启后持续运行，跨 USB 重连和 PC 重启都能持续上报，手机端无需任何改动。
+2026-12-11 已退役：采集器改为直连 `https://<agent>:8766`（webhook token + `ca_file` 钉选），手机不需要任何
+adb 连接；`phonebox-compute-reverse.service` 应停用。`maintain_reverse.sh` 现在默认直接退出，必须显式设
+`PHONEBOX_RESTORE_REVERSE=1` 才恢复旧行为，避免旧 unit 误触其他手机的 reverse 规则。回滚看 git 历史即可。
 
 ## 已知限制
 

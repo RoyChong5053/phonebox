@@ -595,12 +595,18 @@ def read_token(cfg):
         return None
 
 
-def post(url, body, token, timeout=3):
+def post(url, body, token, timeout=3, ca_file=None):
     headers = {"Content-Type": "application/json", "User-Agent": "phonebox-compute/1"}
     host = urllib.parse.urlparse(url).hostname or ""
     if token and host not in ("127.0.0.1", "localhost", "::1"):
         headers["Authorization"] = "Bearer " + token
-    ctx = ssl._create_unverified_context() if url.startswith("https:") else None
+    ctx = None
+    if url.startswith("https:"):
+        # The agent's LAN certificate is self-signed for this PC only, so pin it when a ca_file is configured
+        # (export the agent's public cert, e.g. from its lan-cert.pfx). Hostname checks stay off: the cert carries
+        # no SAN for the LAN address, and trusting exactly that one certificate is the pin.
+        ctx = ssl.create_default_context(cafile=os.path.expanduser(ca_file)) if ca_file else ssl._create_unverified_context()
+        ctx.check_hostname = False
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
         return r.status
@@ -616,7 +622,7 @@ def push(payload, cfg, state):
     for base in order:
         url = base.rstrip("/") + f"/api/push/compute?ttl={ttl}"
         try:
-            code = post(url, body, token)
+            code = post(url, body, token, ca_file=cfg.get("ca_file"))
             state["good"] = endpoints.index(base)
             return True, f"{base} ({code})"
         except Exception as ex:

@@ -32,7 +32,9 @@ import javax.net.ssl.X509TrustManager
  *    trusted (pinning), and every request carries the token.
  *
  * The phone remembers every computer it was paired with; one is active over Wi-Fi (the one last plugged in, or the one
- * picked in the panel's page overview). A USB cable always wins: the plugged-in computer is used and becomes active.
+ * picked in the panel's page overview). Once paired, Wi-Fi is the primary route and USB is only a fallback: message
+ * exchange does not ride the adb channel, so plugging in a cable for maintenance (app install, debugging) does not
+ * move the live traffic, and other phones' adb sessions (scrcpy and the like) are never touched by this app.
  */
 class AgentLink(private val context: Context) {
 
@@ -127,10 +129,10 @@ class AgentLink(private val context: Context) {
     @Volatile private var factory: Pair<String, SSLSocketFactory>? = null
     @Volatile private var usbFactory: Pair<String, SSLSocketFactory>? = null // its own: the USB agent's pin may differ from the Wi-Fi PC's
 
-    /** Opens a long-lived GET (the live stream) over the best route; null when the PC is unreachable. */
+    /** Opens a long-lived GET (the live stream) over the best route; null when the PC is unreachable. Wi-Fi first. */
     fun stream(path: String): Pair<Route, Reply>? {
-        usb("GET", path, STREAM_READ_TIMEOUT)?.let { route = Route.USB; return Route.USB to it }
         wifi("GET", path, STREAM_READ_TIMEOUT)?.let { route = Route.WIFI; return Route.WIFI to it }
+        usb("GET", path, STREAM_READ_TIMEOUT)?.let { route = Route.USB; maybePair(); return Route.USB to it }
         return null
     }
 
@@ -138,13 +140,16 @@ class AgentLink(private val context: Context) {
     fun request(method: String, pathAndQuery: String): Reply = request(method, pathAndQuery, null, null)
 
     fun request(method: String, pathAndQuery: String, body: ByteArray?, contentType: String?): Reply {
+        // Wi-Fi first: the adb tunnel is a fallback for when the network is gone, not the daily path. A failed
+        // Wi-Fi attempt means nothing was submitted (a POST whose response is lost still returns a 504 from send()
+        // and is not retried on the other route), so falling through to USB here cannot run a command twice.
+        wifi(method, pathAndQuery, 4000, body, contentType)?.let {
+            route = Route.WIFI
+            return it
+        }
         usb(method, pathAndQuery, 4000, body, contentType)?.let {
             route = Route.USB
             maybePair()
-            return it
-        }
-        wifi(method, pathAndQuery, 4000, body, contentType)?.let {
-            route = Route.WIFI
             return it
         }
         route = Route.NONE
@@ -159,7 +164,7 @@ class AgentLink(private val context: Context) {
     private val httpTrackpadLock = Any()
 
     fun sendTrackpad(type: String, dx: Float, dy: Float, delta: Float) {
-        if (route == Route.USB || !trackpadSocket.send(type, dx, dy, delta)) {
+        if (!trackpadSocket.send(type, dx, dy, delta)) {
             coalesceHttpTrackpad(type, dx, dy, delta)
         }
     }
@@ -559,7 +564,7 @@ class TrackpadSocket(private val link: AgentLink) {
     @Volatile private var lastAttempt = 0L
 
     fun ensureConnected() {
-        if (connecting || link.route == AgentLink.Route.USB) return
+        if (connecting) return
         val now = System.currentTimeMillis()
         if (now - lastAttempt < 3000L) return
         val pc = link.activePc() ?: return

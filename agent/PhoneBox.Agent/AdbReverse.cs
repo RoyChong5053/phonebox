@@ -15,6 +15,7 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
     private readonly HashSet<string> _homeSet = [];
     private readonly HashSet<string> _awakeSet = [];
     private volatile string[] _missingApp = [];
+    private int _emptyPolls; // consecutive rounds with no matching phone: the poll backs off (see ExecuteAsync)
 
     /// <summary>Connected phones that do not have the PhoneBox app yet (installed from Settings, e.g. after winget / Scoop).</summary>
     public string[] MissingApp => _missingApp;
@@ -68,7 +69,11 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
             try { await Ensure(ct); }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) { Report($"adb error: {ex.Message}"); }
-            await Task.Delay(TimeSpan.FromSeconds(4), ct);
+            // With no matching phone attached there is nothing to maintain (the panel talks HTTPS over Wi-Fi, and
+            // other phones may be using this same adb server for scrcpy): poll rarely instead of spawning an adb
+            // client every 4 s. A phone coming back resets the streak, so a plugged-in cable is picked up at once.
+            var delay = _emptyPolls == 0 ? 4 : Math.Min(60, 4 << Math.Min(_emptyPolls, 4));
+            await Task.Delay(TimeSpan.FromSeconds(delay), ct);
         }
     }
 
@@ -111,6 +116,7 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
         if (adb is null)
         {
             SetDevices([]);
+            _emptyPolls++;
             Report("adb not found: " + (OperatingSystem.IsWindows() ? "run 'winget install Google.PlatformTools'"
                 : OperatingSystem.IsMacOS() ? "run 'brew install android-platform-tools'" : "run 'sudo apt install adb' (or your distribution's package)") + " or set adbPath in the settings");
             return;
@@ -126,6 +132,7 @@ public sealed class AdbReverse(ConfigStore cfg, ILogger<AdbReverse> log, AgentEn
         _all = devices;
         devices = devices.Where(s => string.IsNullOrEmpty(serial) || s == serial).ToArray();
 
+        _emptyPolls = devices.Length > 0 ? 0 : _emptyPolls + 1;
         SetDevices(devices);
         usb?.Retain(devices);
         foreach (var gone in _keyTriedAt.Keys.Except(devices).ToList()) _keyTriedAt.Remove(gone); // plugged in again: ask at once
