@@ -23,6 +23,14 @@ the whole system. Temperature falls back to the thermal service's live HAL block
 the battery sensor, when the thermal zones are hidden. A field the machine cannot
 report is null.
 
+An Android node opted in with "shizuku": true is probed first through Shizuku's rish
+(the ADB shell identity): /proc/stat and the power_supply sysfs then report the whole
+system on phones whose Termux sandbox hides them (e.g. gt20 on Android 16). A failed
+rish probe — Shizuku not running, not opened yet after a reboot, unauthorized, or
+killed in the background — falls back to the plain Termux probe above and is retried
+after a cooldown, so a dead Shizuku never stalls the round. The source that served a
+node is reported as "src": "shizuku" or "termux".
+
 Usage:
     python3 compute_push.py --once --dry-run     # print the payload, push nothing
     python3 compute_push.py --once               # collect and push once
@@ -151,12 +159,33 @@ ANDROID_CMD = (
     "/system/bin/dumpsys thermalservice 2>/dev/null | grep -E \"temperatures(:| from)|mName=\""
 )
 
+# Shizuku path: the same section format, but executed on the phone through rish, i.e.
+# as the ADB shell user (uid 2000) instead of the Termux sandbox. That unlocks
+# /proc/stat (real whole-system CPU), the power_supply sysfs (battery level/status/
+# temperature) and a full thermalservice dump. The inner script runs under Android's
+# /system/bin/sh, so it must avoid anything the outer Termux shell would expand inside
+# the double-quoted rish argument: no $() expansions, no embedded double quotes.
+# Markers and labels use the fully-qualified /system/bin/echo (and id) rather than
+# mksh builtins, and _shizuku_remote redirects the whole output to a file first:
+# streaming it through rish reorders the chunks (binder forwarding plus mksh's
+# buffered builtin echo), which would scramble every section.
+ANDROID_SHIZUKU_INNER = (
+    "/system/bin/echo ---SRC; /system/bin/echo SHIZUKU_OK; /system/bin/id -u; "
+    "/system/bin/echo ---HEAD; cat /proc/stat 2>/dev/null | head -1; sleep 1; cat /proc/stat 2>/dev/null | head -1; "
+    "/system/bin/echo ---MEM; head -3 /proc/meminfo; "
+    "/system/bin/echo ---SYS; grep -c ^processor /proc/cpuinfo 2>/dev/null; "
+    "/system/bin/echo ---PWR; /system/bin/echo CAP; cat /sys/class/power_supply/battery/capacity 2>/dev/null; "
+    "/system/bin/echo STATUS; cat /sys/class/power_supply/battery/status 2>/dev/null; "
+    "/system/bin/echo TEMPB; cat /sys/class/power_supply/battery/temp 2>/dev/null; "
+    "/system/bin/echo ---TEMP; /system/bin/dumpsys thermalservice 2>/dev/null"
+)
+
 TEMP_PREFS = ("x86_pkg", "k10temp", "coretemp", "cpu", "core", "pkg", "acpi", "soc", "tsens", "therm")
 
 
 # ------------------------------------------------------------------ parsers
 def split_sections(out):
-    marks = {"MEM", "SYS", "PWR", "TEMP", "GPU"}
+    marks = {"HEAD", "MEM", "SYS", "PWR", "TEMP", "GPU", "SRC"}
     parts, cur, buf = {}, "HEAD", []
     for line in out.splitlines():
         tag = line.strip()
@@ -319,6 +348,27 @@ def parse_battery(text):
     return pct, (state or ("AC" if ac else None)), ac
 
 
+def parse_battery_shizuku(text):
+    """(pct, state, ac, battery temp °C) from the labelled sysfs lines of the Shizuku
+    probe's PWR section (CAP/STATUS/TEMPB each followed by its value), else Nones."""
+    vals, cur = {}, None
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if line in ("CAP", "STATUS", "TEMPB"):
+            cur = line
+            continue
+        if cur and line:
+            vals[cur] = line
+            cur = None
+    pct = None
+    m = re.search(r"\d+", vals.get("CAP", ""))
+    if m and 0 <= int(m.group()) <= 100:
+        pct = int(m.group())
+    state = vals.get("STATUS") or None
+    bat_temp = temp_c(vals["TEMPB"]) if vals.get("TEMPB") else None
+    return pct, state, state in ("Charging", "Full"), (round(bat_temp) if bat_temp is not None else None)
+
+
 def temp_c(raw):
     try:
         v = float(raw)
@@ -468,7 +518,91 @@ def probe_linux(node):
     return res
 
 
+_SHIZUKU_COOLDOWN_S = 60
+_shizuku_state = {}
+
+
+def _shizuku_remote(node):
+    """The remote command for the Shizuku probe: run ANDROID_SHIZUKU_INNER through the
+    node's rish launcher (default $HOME/rish in its Termux), guarded by timeout(1) so a
+    dead Shizuku cannot stall the round — rish's own request timeout is slow, and the
+    fallback below is cheaper than waiting for it every round.
+
+    The inner script redirects its stdout to a temp file on the phone and the Termux
+    shell cats that file after rish exits. Streaming the output through rish itself is
+    not an option: the Shizuku server forwards stdout in binder chunks that arrive
+    reordered (section markers show up hundreds of bytes late), which would scramble
+    the section format. A regular file written by one sequential shell process cannot
+    reorder."""
+    rish = node.get("rish") or "$HOME/rish"
+    app = node.get("rish_app") or "com.termux"
+    return (
+        f"F=/data/local/tmp/phonebox-probe.$$.txt; "
+        f'RISH_APPLICATION_ID={app} timeout 10 {rish} -c "exec >$F 2>&1; {ANDROID_SHIZUKU_INNER}"; '
+        f"cat $F 2>/dev/null; rm -f $F"
+    )
+
+
+def probe_android_shizuku(node):
+    """Whole-system probe over rish (ADB shell identity). Returns the node dict with
+    src="shizuku", or None when rish is unavailable or its output does not validate
+    (marker + uid 2000 + a CPU pair + memory) — callers then fall back to Termux."""
+    out = ssh(node, _shizuku_remote(node), timeout=14)
+    if not out:
+        return None
+    sec = split_sections(out)
+    src = sec.get("SRC", "")
+    if "SHIZUKU_OK" not in src or not re.search(r"(^|\n)2000\s*(\n|$)", src):
+        return None
+    cpu = cpu_pair(sec.get("HEAD", ""))
+    used, total = meminfo(sec.get("MEM", ""))
+    if cpu is None or total is None:
+        return None
+    cores, _, _ = system_info(sec.get("SYS", ""))
+    bat, state, ac, bat_temp = parse_battery_shizuku(sec.get("PWR", ""))
+    temp = dumpsys_temp(sec.get("TEMP", ""))  # CPU temperature, live HAL block preferred
+    if temp is None:
+        temp = bat_temp
+    return {
+        "online": True,
+        "cpu": round(cpu, 1),
+        "cores": cores, "load": None, "uptime": None,
+        "ram_used": used, "ram_total": total,
+        "bat": bat, "bat_state": state, "ac": ac,
+        "temp": temp,
+        "src": "shizuku",
+    }
+
+
 def probe_android(node):
+    """Android probe with the Shizuku path in front for opted-in nodes: rish first,
+    the plain Termux probe (_probe_android_termux) as the fallback. A failed rish
+    probe puts the node on cooldown so a Shizuku that was killed in the background or
+    not opened after a reboot is retried at most once a minute instead of every round
+    (and its authorization dialog is not re-triggered every few seconds)."""
+    if not node.get("shizuku"):
+        return _probe_android_termux(node)
+    nid = node.get("id") or node.get("name") or node.get("host")
+    st = _shizuku_state.setdefault(nid, {"next": 0.0, "src": None})
+    if time.monotonic() >= st["next"]:
+        res = probe_android_shizuku(node)
+        if res is not None:
+            if st["src"] != "shizuku":
+                log(f"{nid}: shizuku (rish) probe ok")
+            st["src"] = "shizuku"
+            st["next"] = 0.0
+            return res
+        st["next"] = time.monotonic() + _SHIZUKU_COOLDOWN_S
+        if st["src"] != "termux":
+            log(f"{nid}: shizuku (rish) probe failed; termux fallback for {_SHIZUKU_COOLDOWN_S}s")
+        st["src"] = "termux"
+    res = _probe_android_termux(node)
+    if isinstance(res, dict):
+        res["src"] = "termux"
+    return res
+
+
+def _probe_android_termux(node):
     out = ssh(node, ANDROID_CMD, timeout=12)
     if not out:
         return {"online": False}

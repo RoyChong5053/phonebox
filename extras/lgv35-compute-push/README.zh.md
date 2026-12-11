@@ -110,6 +110,7 @@ adb shell chmod 0755 /data/adb/modules/<模块名>/service.d/phonebox-compute
 | `enabled: false` | 保留配置但不采集 |
 | `ping` | 延迟探测地址，默认用 `host` |
 | `key` | 私钥路径，默认 `~/.ssh/id_compute` |
+| `shizuku: true` | 仅 Android：先走 Shizuku 的 `rish`（ADB shell 身份）探测，失败回落 Termux 模式。可选 `rish`（启动器路径，默认 `~/rish`）和 `rish_app`（终端包名，默认 `com.termux`） |
 
 顶层字段：
 
@@ -145,6 +146,15 @@ adb 连接；`phonebox-compute-reverse.service` 应停用。`maintain_reverse.sh
   不是全机负载（聊胜于无）。**本机**节点则经 loopback 走自己的 sshd（`u0_a…@127.0.0.1:8022`）探测：那个会话
   在沙箱之外，报的是真实系统负载——前提是采集器的钥匙在自己的 `authorized_keys` 里且 sshd 在运行
   （Magisk service / SvcHub 一类的 sshd 都符合）。PC 节点不受影响。
+- **带 `"shizuku": true` 的 Android 节点**：先经 Shizuku 的 `rish`（ADB shell 身份，uid 2000）探测——
+  `/proc/stat` 报真实全机 CPU，thermalservice HAL 给 CPU 温度，power_supply sysfs 给电池电量，widget
+  显示的字段不变，只是数字变真。`rish` 失败时（Shizuku 被杀后台、重启后还没手动打开、未授权）回落
+  到上面的 Termux 参考值模式，60 秒冷却后重试，不会每轮都撞授权超时拖慢整轮。节点 payload 里带
+  `src` 标记当前数据源（`"shizuku"` / `"termux"`，仅 opt-in 节点有）。前置条件：节点上 Shizuku 在运行且
+  已授权终端应用，`rish` + `rish_shizuku.dex`（从 Shizuku APK 的 assets 解出，或用应用内"在终端中使用"
+  导出）放在终端私有目录；OEM 杀后台激进的机器还要给 Shizuku 包本身做保活（电池不限制、Doze 白名单、
+  `RUN_ANY_IN_BACKGROUND` allow；GT20 还需要 TranUsf hiber 策略保持关闭，见该机
+  `~/.termux/boot/01-usf-hiber`）。
 - **温度**：thermal_zone / hwmon 可读时照读。沙箱里两者都被隐藏时，先试 `dumpsys thermalservice`——
   有的机器允许 app uid dump，能拿到真实 CPU/SOC/SKIN 温度（GT20 可以）；EMUI 则拒绝 dump（Mate10）。
   注意 dump 里读数出现两次：`Cached temperatures` 块只在有人请求时才刷新，可能几小时冻结在开机值

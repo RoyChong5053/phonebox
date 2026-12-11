@@ -47,6 +47,7 @@ Copy `nodes.example.json` to `nodes.json` and edit the hosts:
 | `local: true` | probe the phone itself, no SSH |
 | `key` | private key (default `~/.ssh/id_compute`) |
 | `ping` | address to ping for latency (defaults to `host`) |
+| `shizuku: true` | Android only: probe through Shizuku's `rish` first (ADB shell identity), Termux probe as fallback. Optional `rish` (launcher path, default `~/rish`) and `rish_app` (terminal package id, default `com.termux`) fields tune it |
 | `enabled: false` | keep the entry but do not collect it |
 
 Top-level settings:
@@ -150,6 +151,20 @@ Memory is in MB. A value the node cannot report is `null`, never `0`.
   the phone through its own sshd over loopback (`u0_a…@127.0.0.1:8022`), which runs outside the sandbox and
   reports the real system; that needs the collector's key in its own `authorized_keys` and sshd running (a
   Magisk-service or SvcHub-style sshd qualifies). PC nodes are unaffected.
+- **Android nodes with `"shizuku": true`.** The node is probed through Shizuku's `rish` (the ADB shell
+  identity, uid 2000) first: `/proc/stat` then reports the true whole-system CPU, the thermalservice HAL
+  dump gives the CPU temperature, and the power_supply sysfs gives the battery level — the same fields the
+  widget already shows, now real on phones whose sandbox hides all three (gt20, Android 16 / XOS). When
+  `rish` fails — Shizuku was killed in the background, was not opened yet after a reboot (a non-root
+  Shizuku must be re-activated by hand after every reboot), or is unauthorized — the probe falls back to
+  the plain Termux reading above and retries Shizuku after a 60s cooldown instead of every round, so a
+  dead Shizuku neither stalls the round nor re-triggers its authorization dialog every few seconds. Each
+  node reports which source served it as `src` (`"shizuku"` or `"termux"`; only present on opted-in
+  nodes). Prerequisites on the Android node: Shizuku running and authorized for the terminal app, the
+  `rish` + `rish_shizuku.dex` files from the Shizuku APK placed in the terminal's private home directory
+  (the app's "Use in terminal apps" export does this), and the usual keepalive treatment for the Shizuku
+  package on aggressive OEMs (battery unrestricted, Doze whitelist, `RUN_ANY_IN_BACKGROUND` allow —
+  on gt20 additionally the TranUsf hiber policy must stay off, see `~/.termux/boot/01-usf-hiber` there).
 - **Temperature.** Thermal zones / hwmon when readable. Phones that hide both from the app sandbox next try
   `dumpsys thermalservice` — some devices allow an app-uid dump and report real CPU/SOC/SKIN temperatures
   (gt20 does); EMUI denies the dump (mate10). That dump lists the readings twice: a
