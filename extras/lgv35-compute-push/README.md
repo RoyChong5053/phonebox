@@ -164,7 +164,12 @@ Memory is in MB. A value the node cannot report is `null`, never `0`.
   `rish` + `rish_shizuku.dex` files from the Shizuku APK placed in the terminal's private home directory
   (the app's "Use in terminal apps" export does this), and the usual keepalive treatment for the Shizuku
   package on aggressive OEMs (battery unrestricted, Doze whitelist, `RUN_ANY_IN_BACKGROUND` allow —
-  on gt20 additionally the TranUsf hiber policy must stay off, see `~/.termux/boot/01-usf-hiber` there).
+  on gt20 additionally the TranUsf hiber policy must stay off, see `~/.termux/boot/01-usf-hiber` there;
+  that boot script also switches off USF policy 9 (low-power), whose null-config NPE crashes USF every
+  few minutes — each restart re-enables hiber from `hiber.json` until the next re-apply. Even so, a
+  backgrounded Shizuku app (no foreground service of its own) can still be frozen by TranHiber while
+  the screen is on; keeping its floating bubble visible is the reliable exemption, and the collector's
+  Termux fallback covers the frozen windows (1–2 minutes at a time) in the meantime).
 - **Temperature.** Thermal zones / hwmon when readable. Phones that hide both from the app sandbox next try
   `dumpsys thermalservice` — some devices allow an app-uid dump and report real CPU/SOC/SKIN temperatures
   (gt20 does); EMUI denies the dump (mate10). That dump lists the readings twice: a

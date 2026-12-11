@@ -154,7 +154,10 @@ adb 连接；`phonebox-compute-reverse.service` 应停用。`maintain_reverse.sh
   已授权终端应用，`rish` + `rish_shizuku.dex`（从 Shizuku APK 的 assets 解出，或用应用内"在终端中使用"
   导出）放在终端私有目录；OEM 杀后台激进的机器还要给 Shizuku 包本身做保活（电池不限制、Doze 白名单、
   `RUN_ANY_IN_BACKGROUND` allow；GT20 还需要 TranUsf hiber 策略保持关闭，见该机
-  `~/.termux/boot/01-usf-hiber`）。
+  `~/.termux/boot/01-usf-hiber`，该脚本同时关掉 USF policy 9（low-power）——它因配置为 null
+  每隔几分钟让 USF 崩溃重启一次，每次重启都按 `hiber.json` 把 hiber 重新打开。即使如此，
+  退到后台的 Shizuku App（自身没有前台服务）仍可能被 TranHiber 冻住几分钟；气泡浮窗可见时
+  是可靠的豁免，冻结窗口则由采集器的 Termux 回落覆盖）。
 - **温度**：thermal_zone / hwmon 可读时照读。沙箱里两者都被隐藏时，先试 `dumpsys thermalservice`——
   有的机器允许 app uid dump，能拿到真实 CPU/SOC/SKIN 温度（GT20 可以）；EMUI 则拒绝 dump（Mate10）。
   注意 dump 里读数出现两次：`Cached temperatures` 块只在有人请求时才刷新，可能几小时冻结在开机值
