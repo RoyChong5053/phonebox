@@ -60,20 +60,44 @@ W.ledclock = {
       try { const b = JSON.parse(bridge.battery()); if (b && b.level >= 0) rBatt.val.textContent = (b.plugged ? '⚡' : '') + Math.round(b.level) + '%'; } catch (_) {}
     };
     paintBatt();
-    // Digit height: as tall as the face allows, but never wider than the space
-    // left beside the stats column (the way a bedside clock puts its extras on
-    // the right). Measured from the real box in plain px — the panel phone runs
-    // a small CSS viewport that the panel scales up, so no fixed "wide enough"
-    // pixel line: the column stays unless the box is tiny in absolute terms,
-    // and its width (set by its own minimum font sizes) is measured, not guessed.
-    const factor = 3.08 + (showSec ? 1.32 : 0) + (hour12 ? 1 : 0);
+    // Digit height: the largest that fits the face, measured rather than guessed.
+    // The stats column's width and height depend on the font and on whether AM/PM
+    // or the seconds digits are shown, so a fixed factor either overflows or keeps
+    // the digits small with a gap before the column. Every padding and gap on the
+    // face is in --dh, so measure at a known digit height and scale from there.
     const fit = () => {
       const w = box.clientWidth, hh = box.clientHeight;
       if (!w || !hh) return;
       const sideOn = w >= 300 && hh >= 90;
+      if (w === fit.w && hh === fit.h && sideOn === fit.side) return; // only the size matters
+      fit.w = w; fit.h = hh; fit.side = sideOn;
       face.classList.toggle('compact', !sideOn);
-      const sideW = sideOn ? side.offsetWidth + Math.max(10, hh * 0.08) : 0;
-      face.style.setProperty('--dh', Math.max(16, Math.min(hh * 0.72, (w * 0.94 - sideW) / factor)) + 'px');
+      const P = 100, apply = (d) => face.style.setProperty('--dh', d + 'px');
+      const measure = (withSide) => {
+        apply(P);
+        return [time.offsetWidth, withSide ? side.offsetWidth : 0, withSide ? side.offsetHeight : 0];
+      };
+      // 28 = the face's left and right padding, 12 = its gap, 20 = top and bottom.
+      const dhFor = ([tw, sw, sh], withSide) => P * Math.min(
+        (w * .98) / (tw + sw + (withSide ? 12 : 0) + 28),
+        (hh * .98) / (Math.max(P, sh) + 20));
+      let withSide = sideOn, m = measure(withSide), dh = Math.max(16, dhFor(m, withSide));
+      apply(dh);
+      // The column's labels keep a minimum font size, so on a short face the column
+      // can stay taller than the digits: step it aside instead of clipping it.
+      if (withSide && side.offsetHeight + dh * .2 > hh) {
+        withSide = false; face.classList.add('compact');
+        m = measure(false); dh = Math.max(16, dhFor(m, false)); apply(dh);
+      }
+      // One last pass against the real layout: minimum font sizes make the text stop
+      // scaling with --dh, so the probe can be a hair optimistic on a small face.
+      for (let i = 0; i < 2; i++) {
+        const over = Math.max(
+          (time.offsetWidth + (withSide ? side.offsetWidth + dh * .12 : 0) + dh * .28) / (w * .995),
+          (Math.max(time.offsetHeight, withSide ? side.offsetHeight : 0) + dh * .2) / (hh * .995));
+        if (over <= 1) break;
+        dh = Math.max(16, dh / over); apply(dh);
+      }
     };
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fit).observe(box);
     let shown = '', shownSec = '', shownDay = '', battAt = -1;
