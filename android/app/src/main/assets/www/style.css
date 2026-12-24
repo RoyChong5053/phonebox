@@ -408,23 +408,34 @@ body.offline .offline-msg { display: flex; }
 .track.stack i:last-child { border-radius: 0 3px 3px 0; }
 .track.stack .seg-used { background: var(--c, var(--ram)); }
 .track.stack .seg-cache { background: #38bdf8; }
-/* Segmented LED bars (meters o.style 'dot'): equal cells with hairline gaps, unlit cells stay ghosted. */
-.track.segtrack { display: flex; gap: 2px; background: transparent; overflow: visible; border-radius: 0; }
-.track.segtrack i { flex: 1 1 0; width: auto; height: 100%; border-radius: 1px; background: rgba(255, 255, 255, .08); transition: none; }
+/* Segmented LED bars (meters o.style 'dot'): equal rounded cells with hairline gaps, unlit cells stay ghosted.
+   The cells are near-square pills (a few px wide, taller than wide) so the bar reads as segments, not dashes. */
+.track.segtrack { display: flex; gap: 2px; background: transparent; overflow: visible; border-radius: 0; height: 8px; }
+.track.segtrack i { flex: 1 1 0; width: auto; height: 100%; border-radius: 2px; background: rgba(255, 255, 255, .10); padding: 0; transition: none; }
 .track.segtrack i.on { background: var(--c, var(--cpu)); }
 .track.segtrack i.seg-used.on { background: var(--c, var(--ram)); }
 .track.segtrack i.seg-cache.on { background: #38bdf8; }
-.m-row .m-swap { color: var(--err); font-weight: 600; margin-left: 6px; }
+/* RAM split-bar legend: what the purple/blue/ghost segments mean, plus swap when the kernel is using some. */
+.ram-legend { font-size: 9px; color: var(--muted); margin-top: 2px; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ram-legend i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin: 0 3px 0 8px; vertical-align: -1px; }
+.ram-legend i:first-child { margin-left: 0; }
+.ram-legend .lg-used { background: var(--c, var(--ram)); }
+.ram-legend .lg-cache { background: #38bdf8; }
+.ram-legend .lg-free { background: rgba(255, 255, 255, .14); }
+.ram-legend .m-swap, .m-row .m-swap { color: var(--err); font-weight: 600; }
+.ram-legend .m-swap { margin-left: 8px; }
 /* One full-width row per disk: columns squeezed each bar into ~90px, where 28 LED segments were a few pixels
    apiece and the free end of the track was invisible. Stacked, a segment is ~7px and the ghost cells read as free space. */
 .disks { display: flex; flex-direction: column; gap: 6px; }
 /* Short meters tile (RAM + VRAM + two stacked disks): tighten the rows so the last disk is not clipped. */
 @container (max-height: 150px) {
-  .w-meters { padding-bottom: 6px; }
-  .w-meters .meters { gap: 3px; margin-top: 4px; }
-  .w-meters .disks { gap: 3px; }
-  .w-meters .m-row { margin-bottom: 1px; font-size: 11px; }
-  .w-meters .track { height: 4px; }
+  .w-meters { padding-bottom: 4px; padding-top: 6px; }
+  .w-meters .meters { gap: 2px; margin-top: 2px; }
+  .w-meters .disks { gap: 2px; }
+  .w-meters .m-row { margin-bottom: 1px; font-size: 9.5px; line-height: 1.15; gap: 6px; }
+  .w-meters .track { height: 5px; }
+  .w-meters .track.segtrack { height: 5px; }
+  .w-meters .ram-legend { font-size: 8px; margin-top: 1px; }
 }
 
 /* ---------- disk I/O & temp folder ---------- */
