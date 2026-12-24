@@ -384,16 +384,20 @@ body.offline .offline-msg { display: flex; }
 .s-label { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; font-weight: 700; color: var(--c); white-space: nowrap; }
 .s-name { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .s-main { display: flex; align-items: baseline; gap: 3px; margin-top: 1px; min-width: 0; }
-.s-main b { font-size: clamp(18px, 15cqh, 34px); font-weight: 500; letter-spacing: -0.02em; }
+.s-main b { font-size: clamp(18px, 15cqh, 34px); font-weight: 500; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .s-main small { font-size: 12.5px; color: var(--muted); }
 .s-main .multi { font-size: 12px; margin-right: 12px; white-space: nowrap; }
 .s-main .multi b { font-size: clamp(13px, 10cqh, 20px); font-weight: 600; }
-.chips { margin-left: auto; display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; overflow: hidden; }
-.chip { font-size: 11px; padding: 3px 7px; border-radius: 8px; background: rgba(255, 255, 255, .06); color: #cdd5df; white-space: nowrap; }
+/* Chips never wrap: their texts change width every tick (CPU digits, temperature, RAM GB), and wrapping let the
+   last chip drop a line whenever the row crossed the tile width, then jump back — a nowrap row with tabular
+   numbers only shifts sideways by a character instead. */
+.chips { margin-left: auto; display: flex; gap: 5px; flex-wrap: nowrap; justify-content: flex-end; overflow: hidden; flex: none; }
+.chip { font-size: 11px; padding: 3px 7px; border-radius: 8px; background: rgba(255, 255, 255, .06); color: #cdd5df; white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
 .w-chart canvas { flex: 1; width: calc(100% + 24px); margin: 4px -12px 0; min-height: 0; }
 .meters { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; flex: 1; justify-content: space-evenly; min-height: 0; }
-.m-row { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
-.m-row span:last-child { color: #d5dce5; }
+.m-row { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; font-variant-numeric: tabular-nums; }
+.m-row span:last-child { color: #d5dce5; flex: none; }
+.m-row span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .track { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .08); overflow: hidden; }
 .track i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--c, var(--cpu)); transition: width .6s ease; }
 /* The RAM bar: used, then the page cache the kernel could hand back, then whatever is left of the track is what is
@@ -411,7 +415,17 @@ body.offline .offline-msg { display: flex; }
 .track.segtrack i.seg-used.on { background: var(--c, var(--ram)); }
 .track.segtrack i.seg-cache.on { background: #38bdf8; }
 .m-row .m-swap { color: var(--err); font-weight: 600; margin-left: 6px; }
-.disks { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; }
+/* One full-width row per disk: columns squeezed each bar into ~90px, where 28 LED segments were a few pixels
+   apiece and the free end of the track was invisible. Stacked, a segment is ~7px and the ghost cells read as free space. */
+.disks { display: flex; flex-direction: column; gap: 6px; }
+/* Short meters tile (RAM + VRAM + two stacked disks): tighten the rows so the last disk is not clipped. */
+@container (max-height: 150px) {
+  .w-meters { padding-bottom: 6px; }
+  .w-meters .meters { gap: 3px; margin-top: 4px; }
+  .w-meters .disks { gap: 3px; }
+  .w-meters .m-row { margin-bottom: 1px; font-size: 11px; }
+  .w-meters .track { height: 4px; }
+}
 
 /* ---------- disk I/O & temp folder ---------- */
 .w-diskiostat, .w-tmpdir { padding: 9px 12px 10px; display: flex; flex-direction: column; }
@@ -791,6 +805,12 @@ html.beat-3 .sess.busy .st, html.beat-4 .sess.shell .st, html.beat-2 .sess.waiti
 /* graph mode: single-device CPU-graph card (mimics the stat/chart widget) — reuse .s-head/.s-main/.chips/.chip,
    canvas flexes to fill the card, and the whole box stacks as a column here */
 .w-compute.cu-graph { padding: 9px 12px 0; gap: 2px; }
+/* One fixed line for value + temp/RAM/battery chips even on a narrow tile: the value keeps a 2ch tabular box
+   (so "%" does not wander as the digit count changes), and the chips shrink a step so the whole row fits. */
+.w-compute.cu-graph .s-main { flex-wrap: nowrap; gap: 2px; }
+.w-compute.cu-graph .s-main b { display: inline-block; min-width: 2ch; text-align: right; font-size: clamp(16px, 12cqh, 26px); }
+.w-compute.cu-graph .s-main small { flex: none; }
+.w-compute.cu-graph .chip { font-size: 10.5px; padding: 2px 6px; }
 .w-compute.cu-graph .cu-graph-canvas { flex: 1; width: calc(100% + 24px); margin: 4px -12px 0; min-height: 0; }
 .w-compute.cu-graph .cu-off .s-main b, .w-compute.cu-graph .cu-off .s-name { opacity: .45; }
 .w-compute.compact .cu-ram, .w-compute.compact .cu-temp { display: none; }

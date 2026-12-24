@@ -312,7 +312,7 @@ W.stat = {
         lbl.textContent = pctVal != null && m.label === 'RAM' ? `RAM (${Math.round(pctVal)}%)` : m.label;
         sub.textContent = m.sub?.(s) || ' ';
         chart(canvas, [{ data: hist[m.hist || o.metric] || hist.cpu, color: c, max: m.max(s) }],
-          { style: o.style, warn: ['cpu', 'gpu', 'ram', 'vram'].includes(o.metric) });
+          { style: o.style, warn: ['cpu', 'gpu', 'ram', 'vram'].includes(o.metric), warnAt: o.warnAt, hotAt: o.hotAt, warnColor: o.warnColor, hotColor: o.hotColor });
       },
     };
   },
@@ -388,7 +388,7 @@ W.chart = {
         const netPair = keys.every((k) => k === 'down' || k === 'up' || k === 'ping') && keys.some((k) => k !== 'ping');
         const drawKeys = (o.style === 'pixel' || o.style === 'dot') && netPair ? ['up', 'down'].filter((k) => keys.includes(k)) : keys;
         chart(canvas, drawKeys.map((k) => ({ data: hist[METRICS[k].hist || k], color: colOf(k), max: METRICS[k].max(s) })),
-          { grid: true, style: o.style, warn: drawKeys.length === 1 && ['cpu', 'gpu', 'ram', 'vram'].includes(drawKeys[0]) });
+          { grid: true, style: o.style, warn: drawKeys.length === 1 && ['cpu', 'gpu', 'ram', 'vram'].includes(drawKeys[0]), warnAt: o.warnAt, hotAt: o.hotAt, warnColor: o.warnColor, hotColor: o.hotColor });
       },
     };
   },
@@ -488,7 +488,14 @@ W.meters = {
           if (m) rows.push(meter(gpus.length > 1 ? `${m.label === 'VRAM' ? 'VRAM' : 'GPU'} · ${shortGpu(g.name)}` : m.label === 'VRAM' ? 'VRAM' : 'GPU MEMORY',
             `${r1(m.used)} / ${Math.round(m.total)} GB`, (m.used / m.total) * 100, cssVar('--gpu')));
         }
-        const disks = h('div', 'disks', ...(pc.disks || []).map((dk) => meter(dk.name === '/' ? 'DISK' : dk.name, Math.round((dk.usedGb / dk.totalGb) * 100) + '%', (dk.usedGb / dk.totalGb) * 100, '#94a3b8')));
+        // One full-width row per disk (see .disks): side-by-side columns squeezed the segmented bars to a few
+        // pixels per cell and hid how much space is actually left, so the text now carries the free space too.
+        const disks = h('div', 'disks', ...(pc.disks || []).map((dk) => {
+          const total = dk.totalGb || 0, used = dk.usedGb || 0, free = Math.max(0, total - used);
+          const e = meter(dk.name === '/' ? 'DISK' : dk.name, `${Math.round(total > 0 ? (used / total) * 100 : 0)}% · ${r1(free)}G free`, total > 0 ? (used / total) * 100 : 0, '#94a3b8');
+          e.title = `${dk.name === '/' ? 'DISK' : dk.name}: ${r1(used)} / ${r1(total)} GB used · ${r1(free)} GB free`;
+          return e;
+        }));
         list.replaceChildren(...rows, disks);
       },
     };

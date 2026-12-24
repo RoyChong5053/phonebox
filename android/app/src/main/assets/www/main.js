@@ -464,7 +464,8 @@ function ghostLayer(canvas, w, hh, r, R) {
  *  device pixels — one series rises from the baseline, two series mirror around the centre line (first
  *  up, second down) on a shared max. opts.style 'dot' draws the same grid as an LED dot matrix over a
  *  faint ghost grid (falling back to blocks when a cell is too small for a dot).
- *  opts.warn recolours the cells above 70%/90% amber/red. */
+ *  opts.warn recolours the cells above opts.warnAt% (default 50) in opts.warnColor (default amber) and
+ *  above opts.hotAt% (default 80) in opts.hotColor (default red) — thresholds and colours are per-widget options. */
 export function chart(canvas, series, opts = {}) {
   if (!canvas.clientWidth) return;
   const [g, w, hh, dpr] = sizeCanvas(canvas);
@@ -490,6 +491,11 @@ export function chart(canvas, series, opts = {}) {
       g.globalAlpha = 1;
     };
     if (useDot) g.drawImage(ghostLayer(canvas, w, hh, dotR, R), 0, 0);
+    const warnAt = opts.warn ? Math.max(0, Math.min(100, Number(opts.warnAt))) : NaN;
+    const hotRaw = opts.warn ? Math.max(0, Math.min(100, Number(opts.hotAt))) : NaN;
+    const warnLo = Number.isFinite(warnAt) ? warnAt / 100 : 0.5;
+    const warnHi = Math.max(warnLo, Number.isFinite(hotRaw) ? hotRaw / 100 : 0.8);
+    const warnCol = opts.warnColor || '#f59e0b', hotCol = opts.hotColor || '#ef4444';
     if (ss.length === 1) {
       const s = ss[0], max = s.max || 1;
       for (let i = 0; i < s.data.length; i++) {
@@ -498,7 +504,7 @@ export function chart(canvas, series, opts = {}) {
         const [x1, x2] = colX(s.data.length, i);
         for (let r = 0; r < n; r++) {
           const f = (r + 1) / R;
-          const col = opts.warn && f >= 0.9 ? '#f87171' : opts.warn && f >= 0.7 ? '#f59e0b' : s.color;
+          const col = opts.warn && f >= warnHi ? hotCol : opts.warn && f >= warnLo ? warnCol : s.color;
           const y1 = Math.round(hh - ((r + 1) * hh) / R), y2 = Math.round(hh - (r * hh) / R);
           if (useDot) {
             putDot((x1 + x2) / 2, (y1 + y2) / 2, col);

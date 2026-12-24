@@ -88,7 +88,9 @@ W.compute = {
         const n = nodes[0];
         const cpu = pctOf(n.cpu);
         const temp = n.temp == null ? null : Math.round(n.temp);
-        const ramText = n.ram_used != null && n.ram_total ? `${r1(n.ram_used / 1024)}/${Math.round(n.ram_total / 1024)}GB` : null;
+        // Integer GB (not "12.3/31GB"): the graph tile is narrow, and every character in this row competes with
+        // the value and the other chips for the same line (see the .cu-graph rules in style.css).
+        const ramText = n.ram_used != null && n.ram_total ? `${Math.round(n.ram_used / 1024)}/${Math.round(n.ram_total / 1024)}G` : null;
         const bat = battery(n);
         const kids = [];
         if (temp != null) kids.push(h('span', 'chip', '🌡 ' + temp + '°'));
@@ -100,7 +102,7 @@ W.compute = {
         box.classList.toggle('cu-off', !n.online);
         sName.textContent = n.name || n.id || '?';
         chips.replaceChildren(...kids);
-        chart(canvas, [{ data: cpuHist, color: '#38bdf8', max: 100 }], { style: o.style, warn: true });
+        chart(canvas, [{ data: cpuHist, color: '#38bdf8', max: 100 }], { style: o.style, warn: true, warnAt: o.warnAt, hotAt: o.hotAt, warnColor: o.warnColor, hotColor: o.hotColor });
       };
       return { update: render };
     }

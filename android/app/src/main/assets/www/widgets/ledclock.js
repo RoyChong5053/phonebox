@@ -82,7 +82,9 @@ W.ledclock = {
     const led = LED_COLORS[o.color] || LED_COLORS.green;
     box.style.setProperty('--led', led);
     box.style.setProperty('--led-soft', led + '66');
-    box.style.setProperty('--led-dim', led + '14');
+    // Ghost dots/segments stay well below the lit ones (08 = ~3% alpha): bright enough to read as a real
+    // unlit LED matrix up close, dark enough not to compete with the lit digits from across the room.
+    box.style.setProperty('--led-dim', led + '08');
     const dotMode = o.style === 'dot';
     const face = h('div', 'led-face' + (dotMode ? ' dot' : ''));
     const time = h('div', 'led-time');
