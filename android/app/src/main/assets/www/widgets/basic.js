@@ -414,12 +414,6 @@ W.meters = {
       while (cells.length < SEG_N) cells.push(h('i', 'ledseg'));
       return h('div', 'track segtrack', ...cells);
     };
-    // Fill colour by pressure, not by device: the row's own colour below 80%, amber from 80%, red from 95%
-    // (the same bands the pixel/dot charts warn with). Applies to the segmented and smooth bars alike.
-    const sevColor = (pct) => (pct >= 95 ? '#ef4444' : pct >= 80 ? '#f59e0b' : null);
-    // One format for every row: "25% · 6.7/27G · 20G free". RAM passes 'avail' instead: its remainder is mostly
-    // reclaimable cache, which the legend under its bar spells out.
-    const meterTxt = (pct, used, total, tail) => `${Math.round(Math.min(100, Math.max(0, pct || 0)))}% · ${r1(used)}/${Math.round(total)}G · ${r1(Math.max(0, total - used))}G ${tail}`;
     const meter = (name, txt, pct, c) => {
       const e = h('div', 'meter', h('div', 'm-row', h('span', null, name), h('span', null, txt)));
       if (segMode) e.append(segBar([['', segCount(pct / 100)]]));
@@ -428,23 +422,23 @@ W.meters = {
         track.firstChild.style.width = Math.min(100, pct) + '%';
         e.append(track);
       }
-      if (c) e.style.setProperty('--c', sevColor(pct) || c);
+      if (c) e.style.setProperty('--c', c);
       return e;
     };
     // The RAM row is the one row whose single number misleads: "used" is MemTotal - MemAvailable, so a machine that
     // is mostly page cache looks idle and a machine near out-of-memory looks fine right up until it swaps. The bar
     // splits the total into what applications hold, what the kernel is caching and could hand back at once, and what
-    // is genuinely free (the empty end of the track). Swap rides on the legend line under the bar, not a slice of it:
-    // memory the kernel pushed out is neither free nor part of "used", and a red figure is worth seeing at a glance.
+    // is genuinely free (the empty end of the track). Swap is a number beside it, not a slice of the bar: memory the
+    // kernel pushed out is neither free nor part of "used", and a red figure is the one thing worth seeing at a glance.
     const ramMeter = (pc) => {
       const total = pc.ramTotalGb || 0, used = pc.ramUsedGb || 0;
       const mem = pc.mem;
       const pct = total > 0 ? Math.min(100, (used / total) * 100) : 0;
       const swap = mem && mem.swapTotal > 0 ? mem.swapUsed : null;
       const e = h('div', 'meter');
-      const sev = sevColor(pct);
-      if (sev) e.style.setProperty('--c', sev); // presses on the used segment only; cache stays blue below
-      e.append(h('div', 'm-row', h('span', null, 'RAM'), h('span', null, meterTxt(pct, used, total, 'avail'))));
+      const val = h('span', null, `${r1(used)}/${Math.round(total)} GB`);
+      if (swap != null && swap > 0) val.append(h('b', 'm-swap', ` +${r1(swap)} GB`));
+      e.append(h('div', 'm-row', h('span', null, 'RAM'), val));
       if (!mem || total <= 0) {
         // No breakdown (Windows, macOS, an older agent): the plain bar, unchanged.
         if (segMode) e.append(segBar([['', segCount(pct / 100)]]));
@@ -479,10 +473,7 @@ W.meters = {
         `Cache ${r1(cache)} GB · free ${r1(free)} GB · available ${r1(mem.available ?? 0)} GB`,
         swap ? `Swap ${r1(swap)} / ${r1(mem.swapTotal)} GB` : 'No swap',
       ].join('\n');
-      const legend = h('div', 'ram-legend',
-        h('i', 'lg-used'), 'used', h('i', 'lg-cache'), 'cache', h('i', 'lg-free'), 'free',
-        swap != null && swap > 0 ? h('b', 'm-swap', `swap +${r1(swap)}G`) : '');
-      e.append(track, legend);
+      e.append(track);
       return e;
     };
     return {
@@ -499,16 +490,17 @@ W.meters = {
           if (m) {
             const gpct = m.total > 0 ? (m.used / m.total) * 100 : 0;
             rows.push(meter(gpus.length > 1 ? `${m.label === 'VRAM' ? 'VRAM' : 'GPU'} · ${shortGpu(g.name)}` : m.label === 'VRAM' ? 'VRAM' : 'GPU MEMORY',
-              meterTxt(gpct, m.used, m.total, 'free'), gpct, cssVar('--gpu')));
+              `${r1(m.used)} / ${Math.round(m.total)} GB`, gpct, cssVar('--gpu')));
           }
         }
         // One full-width row per disk (see .disks): side-by-side columns squeezed the segmented bars to a few
-        // pixels per cell and hid how much space is actually left, so the text now carries the free space too.
+        // pixels per cell. The bar's ghost end shows the free space; the text stays just used/total.
         const disks = h('div', 'disks', ...(pc.disks || []).map((dk) => {
           const total = dk.totalGb || 0, used = dk.usedGb || 0, free = Math.max(0, total - used);
           const dpct = total > 0 ? (used / total) * 100 : 0;
-          const e = meter(dk.name === '/' ? 'DISK' : dk.name, meterTxt(dpct, used, total, 'free'), dpct, '#94a3b8');
-          e.title = `${dk.name === '/' ? 'DISK' : dk.name}: ${r1(used)} / ${r1(total)} GB used · ${r1(free)} GB free`;
+          const dname = dk.name === '/' ? 'OS' : dk.name ? dk.name.charAt(0).toUpperCase() + dk.name.slice(1) : 'DISK';
+          const e = meter(dname, `${r1(used)}/${Math.round(total)} GB`, dpct, o.diskColor || '#94a3b8');
+          e.title = `${dname}: ${r1(used)} / ${r1(total)} GB used · ${r1(free)} GB free`;
           return e;
         }));
         list.replaceChildren(...rows, disks);
