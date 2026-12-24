@@ -30,10 +30,11 @@ function battery(n) {
   // On AC power with no usable battery (a device always plugged in, dead battery): a
   // plug icon, not a percentage. A laptop plugged in still reports a real battery, so
   // it keeps its % (with the charging bolt).
-  if (n.ac && !pct) return { text: 'AC', pct: null, ac: true };
-  if (typeof pct === 'string' && pct) return { text: pct, pct: null };
-  if (pct == null) return { text: null, pct: null };
-  return { text: (chg ? '⚡' : '') + Math.round(pct) + '%', pct };
+  // chg rides along so callers can mark the battery display (blue breathing outline while charging, red below 30%).
+  if (n.ac && !pct) return { text: 'AC', pct: null, ac: true, chg };
+  if (typeof pct === 'string' && pct) return { text: pct, pct: null, chg };
+  if (pct == null) return { text: null, pct: null, chg };
+  return { text: (chg ? '⚡' : '') + Math.round(pct) + '%', pct, chg };
 }
 
 // A horizontal load bar with a label on the left and the value on the right (CPU/RAM/BAT).
@@ -95,7 +96,7 @@ W.compute = {
         const kids = [];
         if (temp != null) kids.push(h('span', 'chip', '🌡 ' + temp + '°'));
         if (ramText) kids.push(h('span', 'chip', ramText));
-        if (bat.text) kids.push(h('span', 'chip', bat.ac ? '🔌 ' + bat.text : bat.text));
+        if (bat.text) kids.push(h('span', 'chip' + (bat.chg ? ' bat-charging' : bat.pct != null && bat.pct < 30 ? ' bat-low' : ''), bat.ac ? '🔌 ' + bat.text : bat.text));
         // advance the curve every tick (online only, so an offline node holds its last reading instead of flatlining)
         if (n.online) { cpuHist.push(cpu != null ? cpu : 0); if (cpuHist.length > HIST) cpuHist.shift(); }
         val.textContent = n.online && cpu != null ? Math.round(cpu) : '—';
@@ -132,7 +133,7 @@ W.compute = {
         h('span', 'cu-meters', cpuMeter,
           compact ? null : bar('RAM', 'cu-ram', ramPct, ramText || '—')),
         compact ? null : h('span', 'cu-foot',
-          h('span', 'cu-bat' + (bat.pct != null && bat.pct <= 15 ? ' low' : ''),
+          h('span', 'cu-bat' + (bat.pct != null && bat.pct <= 15 ? ' low' : '') + (bat.chg ? ' bat-charging' : bat.pct != null && bat.pct < 30 ? ' bat-low' : ''),
             (bat.text ? (bat.ac ? '🔌 ' + bat.text : bat.text) : ''))));
       if (n.gpu != null) el.title = `GPU ${Math.round(n.gpu)}%${n.gpu_temp != null ? ' · ' + Math.round(n.gpu_temp) + '°C' : ''}${n.gpu_mem_total ? ' · ' + r1(n.gpu_mem_used / 1024) + '/' + Math.round(n.gpu_mem_total / 1024) + ' GB VRAM' : ''}`;
       return el;
@@ -148,8 +149,8 @@ W.compute = {
       const temp = n.temp == null ? null : Math.round(n.temp);
       const offline = !n.online;
       const batBar = bat.ac
-        ? h('span', 'cu-solo-bat', '🔌 ' + bat.text)
-        : bar('BAT', 'cu-bat', bat.pct, bat.text || '—', bat.pct != null && bat.pct <= 15 ? ' low' : '');
+        ? h('span', 'cu-solo-bat' + (bat.chg ? ' bat-charging' : ''), '🔌 ' + bat.text)
+        : bar('BAT', 'cu-bat', bat.pct, bat.text || '—', (bat.pct != null && bat.pct <= 15 ? ' low' : '') + (bat.chg ? ' bat-charging' : bat.pct != null && bat.pct < 30 ? ' bat-low' : ''));
       const cpuMeter = o.cpu === 'number' ? bar('', 'cu-cpu', cpu, cpuText, { noBar: true }) : bar('', 'cu-cpu', cpu, cpuText);
       const bars = h('div', 'cu-solo-bars',
         cpuMeter,
