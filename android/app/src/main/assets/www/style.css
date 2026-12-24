@@ -419,7 +419,8 @@ body.offline .offline-msg { display: flex; }
 /* One full-width row per disk: columns squeezed each bar into ~90px, where 28 LED segments were a few pixels
    apiece and the free end of the track was invisible. Stacked, a segment is ~7px and the ghost cells read as free space. */
 .disks { display: flex; flex-direction: column; gap: 6px; }
-/* Short meters tile (RAM + VRAM + two stacked disks): tighten the rows so the last disk is not clipped. */
+/* Short meters tile (RAM + VRAM + two stacked disks): tighten the rows so the last disk is not clipped.
+   (Any asset change rebuilds the agent, whose assetVersion then reloads open panel pages — see main.js.) */
 @container (max-height: 150px) {
   .w-meters { padding-bottom: 6px; padding-top: 7px; }
   .w-meters .meters { gap: 3px; margin-top: 4px; }

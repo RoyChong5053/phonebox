@@ -486,6 +486,12 @@ app.MapPost("/api/refresh", (bool? reload, PushStore push) =>
 });
 
 // ---------------------------------------------------------------- phone panel API
+// The panel assets are embedded in this binary, so the executable's build stamp versions them: a panel page
+// (or the desktop preview) left open across a deploy compares it on every state and reloads itself on a
+// mismatch instead of running the old modules until someone refreshes it.
+string assetVersion;
+try { assetVersion = File.GetLastWriteTimeUtc(System.Diagnostics.Process.GetCurrentProcess().MainModule!.FileName).Ticks.ToString(); }
+catch { assetVersion = "0"; }
 object State(IServiceProvider sp, long? ev)
 {
     var upd = sp.GetRequiredService<UpdateService>();
@@ -496,6 +502,7 @@ object State(IServiceProvider sp, long? ev)
         ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
         host = Environment.MachineName,
         cfgVersion = sp.GetRequiredService<ConfigStore>().Version.ToString(),
+        assetVersion,
         pushVersion = push.Version,
         evSeq = push.Seq,
         events = ev is { } since ? push.Since(since) : [],

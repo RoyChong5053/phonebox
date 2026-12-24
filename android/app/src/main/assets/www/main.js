@@ -75,6 +75,7 @@ export const store = {
 export let cfg = PREVIEW ? { ...DEFAULT_CFG, pages: [] } : { ...DEFAULT_CFG, ...store.get('cfg', {}) };
 export let cfgVersion = null;
 export function setCfgVersion(v) { if (v != null) cfgVersion = v; }
+let assetVersion = null; // panel asset build this page loaded with (see applyState)
 let configRequest = 0;
 let appliedConfigRequest = 0;
 let writeBarrier = 0; // config reads numbered below this started before the panel's own last write
@@ -2305,6 +2306,12 @@ export function applyState(s, replayGen = null) {
   D.state = s;
   media = mediaFrom(media, s.media);
   setOnline(true);
+  // The agent was rebuilt with new panel assets since this page loaded (a deploy): this page is still running
+  // the old modules, and assets are no-store only until loaded — reload to pick up the new ones.
+  if (s.assetVersion !== undefined) {
+    if (assetVersion === null) assetVersion = s.assetVersion;
+    else if (s.assetVersion !== assetVersion) location.reload();
+  }
   if (s.cfgVersion !== undefined && cfgVersion !== null && s.cfgVersion !== cfgVersion) loadConfig();
   if (s.pushVersion !== undefined && s.pushVersion !== pushVersion) loadPush();
   if (fresh) {
