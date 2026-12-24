@@ -3,8 +3,9 @@ import { W } from '../registry.js';
 
 // ---------------------------------------------------------------- LED desk clock
 // A bedside LED clock for the panel: seven-segment digits drawn as beveled SVG
-// segments on a black glass face. Unlit segments stay faintly visible (real LED
-// "ghosting"), lit ones glow in the chosen colour. A column on the right — the
+// segments on a black glass face (o.style 'dot' swaps them for a 5x7 dot-matrix
+// font over a ghost dot grid). Unlit segments/ghost dots stay faintly visible
+// (real LED "ghosting"), lit ones glow in the chosen colour. A column on the right — the
 // way a bedside clock carries its extras — shows the weekday, the date and the
 // phone's battery; on boxes too small for it the column steps aside and the
 // digits take the whole face. The layout re-flows with the widget size.
@@ -19,17 +20,58 @@ const SEG_POLY = {
 };
 const ALL_SEGS = Object.keys(SEG_POLY);
 const DIGIT_SEGS = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
+// Dot-matrix digits (o.style 'dot'): a 5x7 font, one row string per glyph, '1' = lit cell.
+const DOT_CELLS = [
+  '01110 10001 10011 10101 11001 10001 01110',
+  '00100 01100 00100 00100 00100 00100 01110',
+  '01110 10001 00001 00010 00100 01000 11111',
+  '01110 10001 00001 00110 00001 10001 01110',
+  '00010 00110 01010 10010 11111 00010 00010',
+  '11111 10000 11110 00001 00001 10001 01110',
+  '00110 01000 10000 11110 10001 10001 01110',
+  '11111 00001 00010 00100 01000 01000 01000',
+  '01110 10001 10001 01110 10001 10001 01110',
+  '01110 10001 10001 01111 00001 00010 01100',
+].map((g) => {
+  const cells = [];
+  g.split(' ').forEach((row, y) => { [...row].forEach((ch, x) => { if (ch === '1') cells.push([x, y]); }); });
+  return cells;
+});
+const DOT_ON = DOT_CELLS.map((cells) => {
+  const on = new Array(35).fill(false);
+  cells.forEach(([x, y]) => { on[y * 5 + x] = true; });
+  return on;
+});
 const LED_COLORS = { green: '#35e86a', amber: '#ffb020', cyan: '#29d8ff', blue: '#6ea8ff', red: '#ff5566', white: '#eef6f2' };
 const polys = (segs) => segs.map((s) => `<polygon points="${SEG_POLY[s]}"/>`).join('');
 
-function makeDigit(cls) {
+function makeDigit(cls, dot) {
+  if (dot) {
+    // HTML dot grid rather than SVG circles: the colon dots already render this way on every engine,
+    // and fit() can measure a div's width reliably where a viewBox-only SVG's intrinsic size varies.
+    const el = document.createElement('div');
+    el.setAttribute('class', cls + ' led-ddot');
+    const cells = Array.from({ length: 35 }, () => {
+      const i = document.createElement('i');
+      el.appendChild(i);
+      return i;
+    });
+    return { el, cells, val: -1, dot: true };
+  }
   const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   el.setAttribute('viewBox', '0 0 60 100');
   el.setAttribute('class', cls);
   el.innerHTML = `<g class="ghost">${polys(ALL_SEGS)}</g><g class="lit"></g>`;
-  return { el, lit: el.querySelector('.lit'), val: -1 };
+  return { el, lit: el.querySelector('.lit'), val: -1, dot: false };
 }
-const setDigit = (d, v) => { if (d.val !== v) { d.val = v; d.lit.innerHTML = polys(DIGIT_SEGS[v].split('')); } };
+const setDigit = (d, v) => {
+  if (d.val === v) return;
+  d.val = v;
+  if (d.dot) {
+    const on = DOT_ON[v];
+    d.cells.forEach((cell, i) => cell.classList.toggle('on', on[i]));
+  } else d.lit.innerHTML = polys(DIGIT_SEGS[v].split(''));
+};
 
 W.ledclock = {
   bare: true, needs: ['tick'],
@@ -41,13 +83,14 @@ W.ledclock = {
     box.style.setProperty('--led', led);
     box.style.setProperty('--led-soft', led + '66');
     box.style.setProperty('--led-dim', led + '14');
-    const face = h('div', 'led-face');
+    const dotMode = o.style === 'dot';
+    const face = h('div', 'led-face' + (dotMode ? ' dot' : ''));
     const time = h('div', 'led-time');
     if (hour12) time.append(h('div', 'led-ampm'));
-    const d = [0, 1, 2, 3].map(() => makeDigit('led-d'));
+    const d = [0, 1, 2, 3].map(() => makeDigit('led-d', dotMode));
     const colon = h('div', 'led-colon', h('i'), h('i'));
     time.append(d[0].el, d[1].el, colon, d[2].el, d[3].el);
-    const sec = showSec ? [makeDigit('led-d sec'), makeDigit('led-d sec')] : [];
+    const sec = showSec ? [makeDigit('led-d sec', dotMode), makeDigit('led-d sec', dotMode)] : [];
     if (showSec) time.append(h('div', 'led-sep'), sec[0].el, sec[1].el);
     const row = (key) => { const val = h('div', 'led-val'); return { el: h('div', 'led-row', h('div', 'led-lab', t(key)), val), val }; };
     const rWeek = row('led.week'), rDate = row('led.date'), rBatt = row('led.batt');

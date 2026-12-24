@@ -404,6 +404,12 @@ body.offline .offline-msg { display: flex; }
 .track.stack i:last-child { border-radius: 0 3px 3px 0; }
 .track.stack .seg-used { background: var(--c, var(--ram)); }
 .track.stack .seg-cache { background: #38bdf8; }
+/* Segmented LED bars (meters o.style 'dot'): equal cells with hairline gaps, unlit cells stay ghosted. */
+.track.segtrack { display: flex; gap: 2px; background: transparent; overflow: visible; border-radius: 0; }
+.track.segtrack i { flex: 1 1 0; width: auto; height: 100%; border-radius: 1px; background: rgba(255, 255, 255, .08); transition: none; }
+.track.segtrack i.on { background: var(--c, var(--cpu)); }
+.track.segtrack i.seg-used.on { background: var(--c, var(--ram)); }
+.track.segtrack i.seg-cache.on { background: #38bdf8; }
 .m-row .m-swap { color: var(--err); font-weight: 600; margin-left: 6px; }
 .disks { display: grid; grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); gap: 8px; }
 
@@ -1397,6 +1403,8 @@ body.controls-top .ap-foot { order: -1; margin-bottom: 4px; }
 .led-face {
   --dh: 40px;
   position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+  /* Explicit size: as an abs-pos flex container with only insets, some engines shrink-wrap it to its padding. */
+  width: 100%; height: 100%;
   display: flex; align-items: center; justify-content: center; gap: calc(var(--dh) * .12);
   padding: calc(var(--dh) * .1) calc(var(--dh) * .14); box-sizing: border-box; overflow: hidden;
   border-radius: 16px;
@@ -1411,6 +1419,12 @@ body.controls-top .ap-foot { order: -1; margin-bottom: 4px; }
 .led-d .ghost polygon { fill: var(--led-dim, rgba(255, 255, 255, .08)); }
 .led-d .lit { filter: drop-shadow(0 0 5px var(--led-soft, rgba(53, 232, 106, .4))) drop-shadow(0 0 16px var(--led-soft, rgba(53, 232, 106, .25))); }
 .led-d .lit polygon { fill: var(--led, #35e86a); }
+.led-face.dot .led-colon i { width: calc(var(--dh) * .13); height: calc(var(--dh) * .13); }
+/* Dot-matrix digits (ledclock o.style 'dot'): HTML cells, ghost dots always faintly lit underneath. */
+.led-ddot { display: grid; grid-template-columns: repeat(5, 1fr); grid-template-rows: repeat(7, 1fr); gap: calc(var(--dh) * .035); height: var(--dh); width: calc(var(--dh) * .7143); }
+.led-ddot.sec { height: calc(var(--dh) * .5); width: calc(var(--dh) * .3572); }
+.led-ddot i { border-radius: 50%; background: var(--led-dim, rgba(255, 255, 255, .08)); align-self: center; justify-self: center; width: 82%; aspect-ratio: 1; }
+.led-ddot i.on { background: var(--led, #35e86a); box-shadow: 0 0 6px var(--led-soft), 0 0 16px var(--led-soft); }
 .led-colon { display: flex; flex-direction: column; justify-content: center; gap: calc(var(--dh) * .22); height: var(--dh); }
 .led-colon i { width: calc(var(--dh) * .1); height: calc(var(--dh) * .1); border-radius: 50%; background: var(--led, #35e86a); box-shadow: 0 0 6px var(--led-soft), 0 0 16px var(--led-soft); transition: opacity .12s; }
 .led-colon.off i { opacity: .12; }

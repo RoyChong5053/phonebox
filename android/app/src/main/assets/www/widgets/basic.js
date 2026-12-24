@@ -396,15 +396,30 @@ W.chart = {
 
 W.meters = {
   needs: ['state'],
-  create(box) {
+  create(box, { o }) {
+    const segMode = !!(o && o.style === 'dot');
     box.style.setProperty('--c', cssVar('--ram'));
     const up = h('span', 's-name');
     const list = h('div', 'meters');
     box.append(h('div', 's-head', h('span', 's-label', t('w.memory')), up), list);
     bindProcessLink(box, 'mem');
+    // o.style 'dot' draws each bar as SEG_N LED segments (unlit cells ghosted) instead of a smooth fill.
+    const SEG_N = 28;
+    const segCount = (frac) => Math.round(Math.min(1, Math.max(0, frac || 0)) * SEG_N);
+    const segBar = (parts) => { // parts: [[segment class, cell count], ...]
+      const cells = [];
+      for (const [cls, count] of parts) for (let k = 0; k < count && cells.length < SEG_N; k++) cells.push(h('i', 'seg on ' + cls));
+      while (cells.length < SEG_N) cells.push(h('i', 'seg'));
+      return h('div', 'track segtrack', ...cells);
+    };
     const meter = (name, txt, pct, c) => {
-      const e = h('div', 'meter', h('div', 'm-row', h('span', null, name), h('span', null, txt)), h('div', 'track', h('i')));
-      e.querySelector('i').style.width = Math.min(100, pct) + '%';
+      const e = h('div', 'meter', h('div', 'm-row', h('span', null, name), h('span', null, txt)));
+      if (segMode) e.append(segBar([['', segCount(pct / 100)]]));
+      else {
+        const track = h('div', 'track', h('i'));
+        track.firstChild.style.width = Math.min(100, pct) + '%';
+        e.append(track);
+      }
       if (c) e.style.setProperty('--c', c);
       return e;
     };
@@ -424,9 +439,12 @@ W.meters = {
       e.append(h('div', 'm-row', h('span', null, 'RAM'), val));
       if (!mem || total <= 0) {
         // No breakdown (Windows, macOS, an older agent): the plain bar, unchanged.
-        const track = h('div', 'track', h('i'));
-        track.firstChild.style.width = pct + '%';
-        e.append(track);
+        if (segMode) e.append(segBar([['', segCount(pct / 100)]]));
+        else {
+          const track = h('div', 'track', h('i'));
+          track.firstChild.style.width = pct + '%';
+          e.append(track);
+        }
         return e;
       }
       // The cache slice is whatever is left of the total once "used" and "free" are taken out, so the three segments
@@ -438,13 +456,16 @@ W.meters = {
         ['seg-used', used, `Used ${r1(used)} GB — applications and the kernel`],
         ['seg-cache', cache, `Cache ${r1(cache)} GB (buffers + cached + reclaimable) — the kernel can hand this back`],
       ];
-      const track = h('div', 'track stack',
-        ...parts.filter(([, gb]) => gb > 0).map(([cls, gb, tip]) => {
-          const i = h('i', cls);
-          i.style.width = (gb / total) * 100 + '%';
-          i.title = tip;
-          return i;
-        }));
+      const usedN = segCount(used / total);
+      const cacheN = Math.min(segCount(cache / total), SEG_N - usedN);
+      const track = segMode ? segBar([['seg-used', usedN], ['seg-cache', cacheN]])
+        : h('div', 'track stack',
+          ...parts.filter(([, gb]) => gb > 0).map(([cls, gb, tip]) => {
+            const i = h('i', cls);
+            i.style.width = (gb / total) * 100 + '%';
+            i.title = tip;
+            return i;
+          }));
       track.title = [
         `Used ${r1(used)} / ${r1(total)} GB`,
         `Cache ${r1(cache)} GB · free ${r1(free)} GB · available ${r1(mem.available ?? 0)} GB`,
