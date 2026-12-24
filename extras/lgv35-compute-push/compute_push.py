@@ -117,23 +117,10 @@ TEMP = (
     'echo "HWN:$(cat $(dirname $f)/name 2>/dev/null):$(cat $f 2>/dev/null)"; done'
 )
 
-# nvidia-smi is surprisingly expensive: each invocation asks the kernel for several 2 MiB
-# transparent huge pages. On a fragmented host (one that has been up for a while) those
-# high-order allocations wake kswapd, which reclaims clean page cache — including the mmap'd
-# weights of a local llama-server, whose decode speed then collapses from ~30 t/s to a few
-# t/s. Probing the GPU every round is not worth that: cache the one-line answer per host for
-# a minute (the key is per user, so shared /tmp hosts don't collide).
-GPU_CACHE_SECONDS = 60
-
 GPU = (
-    'command -v nvidia-smi >/dev/null 2>&1 && { '
-    'g="${TMPDIR:-/tmp}/.phonebox-gpu-$(id -u)"; '
-    'if [ ! -s "$g" ] || [ "$(( $(date +%s) - $(stat -c %Y "$g" 2>/dev/null || echo 0) ))" -ge '
-    + str(GPU_CACHE_SECONDS) + ' ]; then '
-    'o=$(nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total '
-    '--format=csv,noheader,nounits 2>/dev/null | head -n 1); '
-    '[ -n "$o" ] || o=NOGPU; printf "%s\\n" "$o" > "$g"; '
-    'fi; head -n 1 "$g"; } || echo NOGPU'
+    'command -v nvidia-smi >/dev/null 2>&1 && '
+    'nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total '
+    '--format=csv,noheader,nounits 2>/dev/null | head -1 || echo NOGPU'
 )
 
 PWR_ANDROID = (
