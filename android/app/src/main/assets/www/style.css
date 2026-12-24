@@ -816,13 +816,16 @@ html.beat-3 .sess.busy .st, html.beat-4 .sess.shell .st, html.beat-2 .sess.waiti
 .w-compute.cu-graph .chip { font-size: 10.5px; padding: 2px 6px; }
 /* Compute battery state outlines: red under 30% (not charging), blue breathing glow while charging — the JS
    adds only one of the two classes, charging first. Inset shadows draw the outline without taking layout
-   width, so the one-line chip row above cannot be pushed into wrapping by the effect itself. */
+   width, so the one-line chip row above cannot be pushed into wrapping by the effect itself. The glow sits
+   on an ::after and breathes in beat steps (see .sess pulses above): a CSS animation here — even on opacity
+   alone — made the panel draw a frame on every display refresh, measured at several points of a core. */
 .bat-low { box-shadow: inset 0 0 0 1px rgba(248, 113, 113, .95), 0 0 8px rgba(248, 113, 113, .45); }
-.bat-charging { animation: cuBatBreath 2.2s ease-in-out infinite; }
-@keyframes cuBatBreath {
-  0%, 100% { box-shadow: inset 0 0 0 1px rgba(56, 189, 248, .45), 0 0 3px rgba(56, 189, 248, .25); }
-  50% { box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 1), 0 0 12px rgba(56, 189, 248, .8); }
+.bat-charging { position: relative; }
+.bat-charging::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, .95), 0 0 12px rgba(56, 189, 248, .75);
 }
+html.beat-4 .bat-charging::after { opacity: .35; }
 /* The plain-text battery displays (list row, solo) have no pill of their own to outline: give them one. */
 .cu-bat.bat-low, .cu-bat.bat-charging, .cu-solo-bat.bat-charging, .cu-val.bat-low, .cu-val.bat-charging { padding: 1px 6px; border-radius: 6px; }
 .w-compute.cu-graph .cu-graph-canvas { flex: 1; width: calc(100% + 24px); margin: 4px -12px 0; min-height: 0; }

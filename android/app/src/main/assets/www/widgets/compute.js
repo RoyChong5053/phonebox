@@ -66,6 +66,7 @@ W.compute = {
     const title = h('div', 'w-title', o.title ? o.title : en('Compute units'));
     if (graph) {
       const cpuHist = [];
+      let chipsSig = ''; // the chip row last drawn; kept as-is while its texts/classes are unchanged (see render)
       const sName = h('span', 's-name');
       const val = h('b', null, '—');
       const unit = h('small', null, '%');
@@ -83,6 +84,7 @@ W.compute = {
           box.classList.remove('cu-off');
           val.textContent = '—';
           chips.replaceChildren();
+          chipsSig = '';
           chart(canvas, []);
           return;
         }
@@ -102,7 +104,10 @@ W.compute = {
         val.textContent = n.online && cpu != null ? Math.round(cpu) : '—';
         box.classList.toggle('cu-off', !n.online);
         sName.textContent = n.name || n.id || '?';
-        chips.replaceChildren(...kids);
+        // Replace the chips only when their texts/classes actually changed: render() runs every tick, and
+        // recreating the battery chip each second would restart its breathing animation (and churn DOM) for nothing.
+        const sig = kids.map((k) => k.className + '=' + k.textContent).join('|');
+        if (sig !== chipsSig) { chipsSig = sig; chips.replaceChildren(...kids); }
         chart(canvas, [{ data: cpuHist, color: '#38bdf8', max: 100 }], { style: o.style, warn: true, warnAt: o.warnAt, hotAt: o.hotAt, warnColor: o.warnColor, hotColor: o.hotColor });
       };
       return { update: render };
