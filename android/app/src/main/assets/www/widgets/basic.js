@@ -311,7 +311,8 @@ W.stat = {
         const pctVal = m.pct?.(s);
         lbl.textContent = pctVal != null && m.label === 'RAM' ? `RAM (${Math.round(pctVal)}%)` : m.label;
         sub.textContent = m.sub?.(s) || ' ';
-        chart(canvas, [{ data: hist[m.hist || o.metric] || hist.cpu, color: c, max: m.max(s) }]);
+        chart(canvas, [{ data: hist[m.hist || o.metric] || hist.cpu, color: c, max: m.max(s) }],
+          { style: o.style, warn: ['cpu', 'gpu', 'ram', 'vram'].includes(o.metric) });
       },
     };
   },
@@ -361,6 +362,9 @@ W.chart = {
     const canvas = h('canvas');
     box.append(head, main, canvas);
     if (keys.includes('cpu') || keys.includes('ram')) bindProcessLink(box, keys.includes('cpu') ? 'cpu' : 'mem');
+    // Download/upload colours are overridable for the pixel mirror; every other mode/series keeps the theme colour.
+    const colOf = (k) => (o.style === 'pixel' && k === 'down' && o.downColor ? o.downColor
+      : o.style === 'pixel' && k === 'up' && o.upColor ? o.upColor : color(METRICS[k].color));
     return {
       update() {
         const s = D.state;
@@ -374,12 +378,16 @@ W.chart = {
             const mm = METRICS[k];
             const [v, u] = metricText(mm, s);
             const e = h('span', 'multi', (k === 'down' ? '↓ ' : k === 'up' ? '↑ ' : mm.label + ' '), h('b', null, v + ' ' + u));
-            e.style.color = color(mm.color);
+            e.style.color = colOf(k);
             return e;
           }));
           head.lastChild.textContent = isNet && s.ping ? `Ping ${s.ping.ms != null ? Math.round(s.ping.ms) + ' ms' : '—'} · loss ${s.ping.lossPct}%` : '';
         }
-        chart(canvas, keys.map((k) => ({ data: hist[METRICS[k].hist || k], color: color(METRICS[k].color), max: METRICS[k].max(s) })), { grid: true });
+        // Pixel mirror draws only the down/up pair (ping stays as the header number); a lone ping keeps its own chart.
+        const netPair = keys.every((k) => k === 'down' || k === 'up' || k === 'ping') && keys.some((k) => k !== 'ping');
+        const drawKeys = o.style === 'pixel' && netPair ? keys.filter((k) => k !== 'ping') : keys;
+        chart(canvas, drawKeys.map((k) => ({ data: hist[METRICS[k].hist || k], color: colOf(k), max: METRICS[k].max(s) })),
+          { grid: true, style: o.style, warn: drawKeys.length === 1 && ['cpu', 'gpu', 'ram', 'vram'].includes(drawKeys[0]) });
       },
     };
   },

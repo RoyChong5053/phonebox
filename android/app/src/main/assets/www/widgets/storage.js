@@ -25,8 +25,9 @@ W.diskiostat = {
     box.style.setProperty('--c', cssVar('--net'));
     const read = [], write = [];
     let lastKey = '';
-    rNow.style.color = IO_READ;
-    wNow.style.color = IO_WRITE;
+    const readCol = o.readColor || IO_READ, writeCol = o.writeColor || IO_WRITE;
+    rNow.style.color = readCol;
+    wNow.style.color = writeCol;
 
     const row = (d) => h('div', 'io-row',
       h('span', 'io-name', d.name),
@@ -57,9 +58,9 @@ W.diskiostat = {
 
         const max = Math.max(1, ...read, ...write);
         chart(canvas, [
-          { data: read, color: IO_READ, max },
-          { data: write, color: IO_WRITE, max },
-        ], { grid: true });
+          { data: read, color: readCol, max },
+          { data: write, color: writeCol, max },
+        ], { grid: true, style: o.style });
         // peak throughput seen in the current window: how close the drive gets to its rated speed.
         peak.textContent = 'R ' + rateStr(Math.max(...read)) + ' · W ' + rateStr(Math.max(...write));
         body.replaceChildren(...list.slice(0, 4).map((d) => {

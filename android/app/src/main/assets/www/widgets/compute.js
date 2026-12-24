@@ -100,7 +100,7 @@ W.compute = {
         box.classList.toggle('cu-off', !n.online);
         sName.textContent = n.name || n.id || '?';
         chips.replaceChildren(...kids);
-        chart(canvas, [{ data: cpuHist, color: '#38bdf8', max: 100 }]);
+        chart(canvas, [{ data: cpuHist, color: '#38bdf8', max: 100 }], { style: o.style, warn: true });
       };
       return { update: render };
     }

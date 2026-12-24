@@ -417,11 +417,57 @@ export function sizeCanvas(c) {
   return [c.getContext('2d'), w, hh, dpr];
 }
 
-/** Draws series as area charts. series: [{ data, color, max }] */
+/** Draws series as area charts. series: [{ data, color, max }]
+ *  opts.style 'pixel' draws btop-like blocks instead: HIST columns on a 14-row grid snapped to whole
+ *  device pixels — one series rises from the baseline, two series mirror around the centre line (first
+ *  up, second down) on a shared max. opts.warn recolours the cells above 70%/90% amber/red. */
 export function chart(canvas, series, opts = {}) {
   if (!canvas.clientWidth) return;
   const [g, w, hh, dpr] = sizeCanvas(canvas);
   g.clearRect(0, 0, w, hh);
+  const ss = (series || []).filter((s) => s && s.data && s.data.length >= 2);
+  if (opts.style === 'pixel' && (ss.length === 1 || ss.length === 2)) {
+    const R = Math.max(2, Math.round(opts.rows) || 14);
+    const cells = (v, max, rows) => {
+      const val = Number.isFinite(+v) ? +v : 0;
+      return val > 0 ? Math.max(1, Math.min(rows, Math.round((Math.min(val, max) / max) * rows))) : 0;
+    };
+    // Column i snapped to whole device pixels, right-aligned on HIST slots (newest at the right edge).
+    const colX = (len, i) => [Math.round(((HIST - len + i) * w) / HIST), Math.round(((HIST - len + i + 1) * w) / HIST)];
+    if (ss.length === 1) {
+      const s = ss[0], max = s.max || 1;
+      for (let i = 0; i < s.data.length; i++) {
+        const n = cells(s.data[i], max, R);
+        if (!n) continue;
+        const [x1, x2] = colX(s.data.length, i);
+        for (let r = 0; r < n; r++) {
+          const f = (r + 1) / R;
+          g.fillStyle = opts.warn && f >= 0.9 ? '#f87171' : opts.warn && f >= 0.7 ? '#f59e0b' : s.color;
+          g.fillRect(x1, Math.round(hh - ((r + 1) * hh) / R), x2 - x1, Math.round(hh - (r * hh) / R) - Math.round(hh - ((r + 1) * hh) / R));
+        }
+      }
+    } else {
+      const half = Math.floor(R / 2), mid = Math.round(hh / 2);
+      const max = Math.max(1, ss[0].max || 0, ss[1].max || 0, ...ss[0].data, ...ss[1].data);
+      ss.forEach((s, si) => {
+        g.fillStyle = s.color;
+        for (let i = 0; i < s.data.length; i++) {
+          const n = cells(s.data[i], max, half);
+          if (!n) continue;
+          const [x1, x2] = colX(s.data.length, i);
+          for (let r = 0; r < n; r++) {
+            const o1 = Math.round((r * hh) / R), o2 = Math.round(((r + 1) * hh) / R);
+            if (si === 0) g.fillRect(x1, mid - o2, x2 - x1, o2 - o1);
+            else g.fillRect(x1, mid + o1, x2 - x1, o2 - o1);
+          }
+        }
+      });
+      const lh = Math.max(1, Math.round(dpr));
+      g.fillStyle = 'rgba(255,255,255,0.18)';
+      g.fillRect(0, mid - Math.floor(lh / 2), w, lh);
+    }
+    return;
+  }
   if (opts.grid) {
     g.strokeStyle = 'rgba(255,255,255,0.06)';
     g.lineWidth = 1;
