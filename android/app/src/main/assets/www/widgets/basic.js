@@ -383,9 +383,10 @@ W.chart = {
           }));
           head.lastChild.textContent = isNet && s.ping ? `Ping ${s.ping.ms != null ? Math.round(s.ping.ms) + ' ms' : '—'} · loss ${s.ping.lossPct}%` : '';
         }
-        // Pixel mirror draws only the down/up pair (ping stays as the header number); a lone ping keeps its own chart.
+        // Pixel mirror draws only the up/down pair, upload above the centre line and download below
+        // (ping stays as the header number); a lone ping keeps its own chart.
         const netPair = keys.every((k) => k === 'down' || k === 'up' || k === 'ping') && keys.some((k) => k !== 'ping');
-        const drawKeys = o.style === 'pixel' && netPair ? keys.filter((k) => k !== 'ping') : keys;
+        const drawKeys = o.style === 'pixel' && netPair ? ['up', 'down'].filter((k) => keys.includes(k)) : keys;
         chart(canvas, drawKeys.map((k) => ({ data: hist[METRICS[k].hist || k], color: colOf(k), max: METRICS[k].max(s) })),
           { grid: true, style: o.style, warn: drawKeys.length === 1 && ['cpu', 'gpu', 'ram', 'vram'].includes(drawKeys[0]) });
       },
