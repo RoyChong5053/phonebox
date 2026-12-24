@@ -362,9 +362,9 @@ W.chart = {
     const canvas = h('canvas');
     box.append(head, main, canvas);
     if (keys.includes('cpu') || keys.includes('ram')) bindProcessLink(box, keys.includes('cpu') ? 'cpu' : 'mem');
-    // Download/upload colours are overridable for the pixel mirror; every other mode/series keeps the theme colour.
-    const colOf = (k) => (o.style === 'pixel' && k === 'down' && o.downColor ? o.downColor
-      : o.style === 'pixel' && k === 'up' && o.upColor ? o.upColor : color(METRICS[k].color));
+    // Download/upload colours are overridable for the pixel/dot mirror; every other mode/series keeps the theme colour.
+    const colOf = (k) => (((o.style === 'pixel' || o.style === 'dot') && k === 'down' && o.downColor) ? o.downColor
+      : ((o.style === 'pixel' || o.style === 'dot') && k === 'up' && o.upColor) ? o.upColor : color(METRICS[k].color));
     return {
       update() {
         const s = D.state;
@@ -386,7 +386,7 @@ W.chart = {
         // Pixel mirror draws only the up/down pair, upload above the centre line and download below
         // (ping stays as the header number); a lone ping keeps its own chart.
         const netPair = keys.every((k) => k === 'down' || k === 'up' || k === 'ping') && keys.some((k) => k !== 'ping');
-        const drawKeys = o.style === 'pixel' && netPair ? ['up', 'down'].filter((k) => keys.includes(k)) : keys;
+        const drawKeys = (o.style === 'pixel' || o.style === 'dot') && netPair ? ['up', 'down'].filter((k) => keys.includes(k)) : keys;
         chart(canvas, drawKeys.map((k) => ({ data: hist[METRICS[k].hist || k], color: colOf(k), max: METRICS[k].max(s) })),
           { grid: true, style: o.style, warn: drawKeys.length === 1 && ['cpu', 'gpu', 'ram', 'vram'].includes(drawKeys[0]) });
       },

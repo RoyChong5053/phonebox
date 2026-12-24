@@ -417,16 +417,60 @@ export function sizeCanvas(c) {
   return [c.getContext('2d'), w, hh, dpr];
 }
 
+// LED dot-matrix sprites for opts.style 'dot': one cached offscreen per colour+radius (halo, body and a
+// top-left highlight, so a lit cell reads as a glass bead without per-cell shadowBlur).
+const dotSprites = new Map();
+function dotSprite(color, r, ghost) {
+  const key = `${ghost ? 'g' : 'l'}|${color}|${r}`;
+  let sp = dotSprites.get(key);
+  if (sp) return sp;
+  if (dotSprites.size > 128) dotSprites.clear();
+  const pad = r * 3;
+  sp = document.createElement('canvas');
+  sp.width = sp.height = pad * 2;
+  const g = sp.getContext('2d');
+  g.fillStyle = color;
+  if (!ghost) { g.globalAlpha = 0.16; g.beginPath(); g.arc(pad, pad, r * 2, 0, 7); g.fill(); }
+  g.globalAlpha = ghost ? 0.07 : 1;
+  g.beginPath(); g.arc(pad, pad, r, 0, 7); g.fill();
+  if (!ghost) {
+    g.fillStyle = '#ffffff'; g.globalAlpha = 0.35;
+    g.beginPath(); g.arc(pad - r * 0.35, pad - r * 0.35, r * 0.42, 0, 7); g.fill();
+  }
+  dotSprites.set(key, sp);
+  return sp;
+}
+// The unlit ghost grid under a dot chart, rendered once per canvas size (kept on the element) and blitted per tick.
+function ghostLayer(canvas, w, hh, r, R) {
+  const hit = canvas._dotGhost;
+  if (hit && hit.w === w && hit.hh === hh && hit.R === R) return hit.c;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = hh;
+  const g = c.getContext('2d');
+  const sp = dotSprite('#ffffff', r, true), s = sp.width;
+  for (let slot = 0; slot < HIST; slot++) {
+    const cx = (Math.round((slot * w) / HIST) + Math.round(((slot + 1) * w) / HIST)) / 2;
+    for (let row = 0; row < R; row++) {
+      const cy = hh - ((row + 0.5) * hh) / R;
+      g.drawImage(sp, Math.round(cx - s / 2), Math.round(cy - s / 2));
+    }
+  }
+  canvas._dotGhost = { w, hh, R, c };
+  return c;
+}
+
 /** Draws series as area charts. series: [{ data, color, max }]
  *  opts.style 'pixel' draws btop-like blocks instead: HIST columns on a 14-row grid snapped to whole
  *  device pixels — one series rises from the baseline, two series mirror around the centre line (first
- *  up, second down) on a shared max. opts.warn recolours the cells above 70%/90% amber/red. */
+ *  up, second down) on a shared max. opts.style 'dot' draws the same grid as an LED dot matrix over a
+ *  faint ghost grid (falling back to blocks when a cell is too small for a dot).
+ *  opts.warn recolours the cells above 70%/90% amber/red. */
 export function chart(canvas, series, opts = {}) {
   if (!canvas.clientWidth) return;
   const [g, w, hh, dpr] = sizeCanvas(canvas);
   g.clearRect(0, 0, w, hh);
   const ss = (series || []).filter((s) => s && s.data && s.data.length >= 2);
-  if (opts.style === 'pixel' && (ss.length === 1 || ss.length === 2)) {
+  if ((opts.style === 'pixel' || opts.style === 'dot') && (ss.length === 1 || ss.length === 2)) {
     const R = Math.max(2, Math.round(opts.rows) || 14);
     const cells = (v, max, rows) => {
       const val = Number.isFinite(+v) ? +v : 0;
@@ -434,6 +478,18 @@ export function chart(canvas, series, opts = {}) {
     };
     // Column i snapped to whole device pixels, right-aligned on HIST slots (newest at the right edge).
     const colX = (len, i) => [Math.round(((HIST - len + i) * w) / HIST), Math.round(((HIST - len + i + 1) * w) / HIST)];
+    const dotR = Math.max(1, Math.round(Math.min(w / HIST, hh / R) * 0.38));
+    const useDot = opts.style === 'dot' && dotR >= 2;
+    const putDot = (cx, cy, color) => {
+      const sp = dotSprite(color, dotR, false);
+      g.drawImage(sp, Math.round(cx - sp.width / 2), Math.round(cy - sp.height / 2));
+    };
+    const core = (cx, cy) => { // bright core on the newest column, marking "now"
+      g.globalAlpha = 0.85; g.fillStyle = '#ffffff';
+      g.beginPath(); g.arc(cx, cy, Math.max(1, dotR * 0.45), 0, 7); g.fill();
+      g.globalAlpha = 1;
+    };
+    if (useDot) g.drawImage(ghostLayer(canvas, w, hh, dotR, R), 0, 0);
     if (ss.length === 1) {
       const s = ss[0], max = s.max || 1;
       for (let i = 0; i < s.data.length; i++) {
@@ -442,8 +498,15 @@ export function chart(canvas, series, opts = {}) {
         const [x1, x2] = colX(s.data.length, i);
         for (let r = 0; r < n; r++) {
           const f = (r + 1) / R;
-          g.fillStyle = opts.warn && f >= 0.9 ? '#f87171' : opts.warn && f >= 0.7 ? '#f59e0b' : s.color;
-          g.fillRect(x1, Math.round(hh - ((r + 1) * hh) / R), x2 - x1, Math.round(hh - (r * hh) / R) - Math.round(hh - ((r + 1) * hh) / R));
+          const col = opts.warn && f >= 0.9 ? '#f87171' : opts.warn && f >= 0.7 ? '#f59e0b' : s.color;
+          const y1 = Math.round(hh - ((r + 1) * hh) / R), y2 = Math.round(hh - (r * hh) / R);
+          if (useDot) {
+            putDot((x1 + x2) / 2, (y1 + y2) / 2, col);
+            if (i === s.data.length - 1) core((x1 + x2) / 2, (y1 + y2) / 2);
+          } else {
+            g.fillStyle = col;
+            g.fillRect(x1, y1, x2 - x1, y2 - y1);
+          }
         }
       }
     } else {
@@ -457,8 +520,11 @@ export function chart(canvas, series, opts = {}) {
           const [x1, x2] = colX(s.data.length, i);
           for (let r = 0; r < n; r++) {
             const o1 = Math.round((r * hh) / R), o2 = Math.round(((r + 1) * hh) / R);
-            if (si === 0) g.fillRect(x1, mid - o2, x2 - x1, o2 - o1);
-            else g.fillRect(x1, mid + o1, x2 - x1, o2 - o1);
+            const y1 = si === 0 ? mid - o2 : mid + o1, y2 = si === 0 ? mid - o1 : mid + o2;
+            if (useDot) {
+              putDot((x1 + x2) / 2, (y1 + y2) / 2, s.color);
+              if (i === s.data.length - 1) core((x1 + x2) / 2, (y1 + y2) / 2);
+            } else g.fillRect(x1, y1, x2 - x1, y2 - y1);
           }
         }
       });
