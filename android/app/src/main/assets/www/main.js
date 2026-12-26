@@ -428,7 +428,7 @@ function dotSprite(color, r, ghost) {
   if (dotSprites.size > 128) dotSprites.clear();
   const pad = r * 3;
   sp = document.createElement('canvas');
-  sp.width = sp.height = pad * 2;
+  sp.width = sp.height = Math.ceil(pad * 2); // fractional r: keep the whole bead inside the sprite
   const g = sp.getContext('2d');
   g.fillStyle = color;
   if (!ghost) { g.globalAlpha = 0.16; g.beginPath(); g.arc(pad, pad, r * 2, 0, 7); g.fill(); }
@@ -480,8 +480,13 @@ export function chart(canvas, series, opts = {}) {
     };
     // Column i snapped to whole device pixels, right-aligned on HIST slots (newest at the right edge).
     const colX = (len, i) => [Math.round(((HIST - len + i) * w) / HIST), Math.round(((HIST - len + i + 1) * w) / HIST)];
-    const dotR = Math.max(1, Math.round(Math.min(w / HIST, hh / R) * 0.38));
-    const useDot = opts.style === 'dot' && dotR >= 2;
+    // Dot-or-block and the bead size come from the cell size in CSS pixels, scaled to device pixels after
+    // the decision: quantising in device pixels made the style dpr-dependent — a dpr=1 screen (the layout
+    // editor's preview, desktops) fell back to blocks where a dpr=4 phone drew the dot matrix over the very
+    // same CSS layout. A fractional radius keeps one CSS-sized bead on every dpr; dotSprite rounds the canvas.
+    const cell = Math.min(w / dpr / HIST, hh / dpr / R);
+    const useDot = opts.style === 'dot' && cell >= 1.05;
+    const dotR = Math.max(0.4, cell * 0.38 * dpr);
     const putDot = (cx, cy, color) => {
       const sp = dotSprite(color, dotR, false);
       g.drawImage(sp, Math.round(cx - sp.width / 2), Math.round(cy - sp.height / 2));
